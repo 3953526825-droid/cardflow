@@ -134,15 +134,6 @@
   }
   const hasNative = () => Boolean(window.CardFlowNative);
 
-  /* ===== 联网检索 Key：电脑版读服务端 config.json；手机上用离线页里那个只存本机的输入框 ===== */
-  const SEARCH_KEY_STORE = 'cardflow.offline.searchKey';
-  function searchKey() {
-    try {
-      const input = document.getElementById('offlineSearchKey');
-      if (input && String(input.value || '').trim()) return String(input.value).trim();
-    } catch (_) { /* DOM 还没就绪就用存过的那份 */ }
-    return store.read(SEARCH_KEY_STORE, '');
-  }
   /* ===== 新手教程与自检（离线页独有：不碰 app.js） =====
      第一次打开 App 自动弹一次；以后从「接口设置」里的按钮进。 */
   const GUIDE_SEEN = 'cardflow.offline.guideSeen';
@@ -159,9 +150,8 @@
       + '<li>装好 <b>AnkiDroid</b>；本 App 弹出的权限请求点「允许」（用于把卡片直接写进去）。</li>'
       + '<li>在「接口设置」里填 <b>AI 接口地址 / Key / 模型</b>；填一次就记住了。</li>'
       + '<li>拍照或选 PDF → 点「生成卡片」→ 检查卡片 → 点「导入 Anki」。</li>'
-      + '<li>想用联网调研：「联网调研」里填一个检索服务的 Key，再点「自动调研」。</li>'
       + '</ol>'
-      + '<div id="offlineGuideCheck" style="background:#f5f9fd;border:1px solid rgba(161,185,221,.5);border-radius:10px;padding:12px;margin:0 0 12px;font-size:14px">点下面的「开始自检」，看看四项都准备好了没有。</div>'
+      + '<div id="offlineGuideCheck" style="background:#f5f9fd;border:1px solid rgba(161,185,221,.5);border-radius:10px;padding:12px;margin:0 0 12px;font-size:14px">点下面的「开始自检」，看看三项都准备好了没有。</div>'
       + '<div style="display:flex;flex-wrap:wrap;gap:8px">'
       + '<button id="offlineGuideStart" style="padding:10px 14px;border-radius:10px;border:1px solid #2269d1;background:#2269d1;color:#fff">开始自检</button>'
       + '<button id="offlineGuideClose" style="padding:10px 14px;border-radius:10px;border:1px solid #2269d1;background:#fff;color:#2269d1">知道了，开始用</button>'
@@ -176,7 +166,7 @@
 
   function openGuide() { try { guideElement(); } catch (_) { /* 建不出来就算了，不影响制卡 */ } }
 
-  /** 自检：四项能不能用，逐项写清楚（不用 emoji，也不替用户判断） */
+  /** 自检：三项能不能用，逐项写清楚（不用 emoji，也不替用户判断） */
   async function runSelfCheck() {
     const target = document.getElementById('offlineGuideCheck');
     if (!target) return;
@@ -192,7 +182,6 @@
       ? `2. 直写 AnkiDroid：可以（读到 ${(probe.decks || []).length} 个牌组）`
       : `2. 直写 AnkiDroid：不行 —— ${probe.reason || '原因未知'}；这会影响「导入 Anki」，可以先用「下载 .apkg」`);
     lines.push(hasNative() ? '3. 系统语音（音频卡配音）：可用' : '3. 系统语音：不可用（不在 App 里）');
-    lines.push(searchKey() ? '4. 联网调研：已填检索 Key' : '4. 联网调研：还没填检索 Key（只在要用调研时才需要）');
     lines.push('');
     lines.push('提示：如果直写不行，先检查 AnkiDroid 里是否允许了 API，以及系统设置里是否允许本 App「读写 AnkiDroid 数据库」。');
     target.innerHTML = '';
@@ -202,27 +191,14 @@
     target.appendChild(list);
   }
 
-  // 存一份在本机；「说明」按钮给一段人话（不用 emoji）
+  // 页面就绪后绑定新手教程入口
   if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') document.addEventListener('DOMContentLoaded', () => {
-    const input = document.getElementById('offlineSearchKey');
-    if (input) {
-      input.value = store.read(SEARCH_KEY_STORE, '');
-      input.addEventListener('change', () => store.write(SEARCH_KEY_STORE, String(input.value || '').trim()));
-    }
     // 新手教程：第一次打开自动弹一次（用户点「知道了」之后不再自动弹）
     const guideButton = document.getElementById('offlineGuide');
     if (guideButton) guideButton.addEventListener('click', () => openGuide());
     const guideLink = document.getElementById('offlineGuidePage');
     if (guideLink) guideLink.addEventListener('click', () => { location.href = 'guide.html'; });
     if (!store.read(GUIDE_SEEN, false)) openGuide();
-    const help = document.getElementById('offlineKeyHelp');
-    if (help) help.addEventListener('click', () => {
-      alert('联网调研要用一个检索服务的 API Key（默认 Tavily，免费额度就够用）：\n\n'
-        + '1. 打开 tavily.com 注册，在控制台复制以 tvly- 开头的 Key；\n'
-        + '2. 粘贴到左边这个输入框，会自动保存（只存在这台手机上，不会上传到任何服务器）；\n'
-        + '3. 填好后就能用「自动调研」和「联网检索」了。\n\n'
-        + '手机版的联网检索通过检索服务商完成（默认 Tavily）；电脑版还能走知乎官方通道。');
-    });
   });
 
   /* ===== 跟服务端一致的小工具 ===== */
@@ -232,7 +208,6 @@
     prompts: mine().prompts || {},
     cardCount: mine().cardCount || { min: 1, max: 20 },
     cardMode: mine().cardMode || { field: 'depth', promptVar: 'intensity', options: [{ value: 'balanced', prompt: '均衡' }] },
-    search: mine().search || null,
     anki: { defaultTags: mine().defaultTags || [], defaultDeck: mine().defaultDeck || '' }
   });
   const postprocess = () => ((mine().normalize || mine().postprocess) ? window.CardFlowPostprocess : null);
@@ -423,8 +398,6 @@
         apiUrlOrigin: origin,
         model: config.model || '',
         hasApiKey: Boolean(config.apiKey),
-        hasTavilyKey: Boolean(config.tavilyKey),
-        hasZhihuKey: Boolean(config.zhihuKey),
         hasToken: false,
         ttsAvailable: hasNative()
       },
@@ -469,7 +442,7 @@
     switch (pathname) {
       case '/api/config': {
         // 离线版没有服务端配置：Key 只能填在页面里（存在本机），所以 hasKey 一律 false
-        return { json: { apiUrl: '', model: '', hasKey: false, hasSearch: Boolean(searchKey()), hasZhihu: false, tts: hasNative() } };
+        return { json: { apiUrl: '', model: '', hasKey: false, tts: hasNative() } };
       }
       case '/api/health': {
         const probe = await probeAnki();
@@ -528,7 +501,6 @@
         });
         const entry = historyAppend({
           kind: 'generate', ms: Date.now() - started, model: payload.model,
-          referenceChars: String(payload.reference || '').trim().length,
           deck: String(payload.deck || ''), ...countTypes(generated && generated.cards),
           cards: (generated && Array.isArray(generated.cards)) ? generated.cards : []
         });
@@ -657,51 +629,6 @@
       }
       /* 以下端点依赖服务器或联网检索，离线版明确拒绝（给出可操作的中文提示，而不是装作成功） */
       case '/api/sync': throw Error('离线版不用在这里同步：卡片已经直接进 AnkiDroid，同步由 AnkiDroid 自己完成。');
-      case '/api/research': {
-        const result = await SHARED.runResearch({
-          transport: request => nativeCall('httpRequest', request),
-          subject: promptSubject(),
-          data: payload,
-          searchKey: searchKey(),
-          searchProvider: payload.searchProvider,
-          searchUrl: String(payload.searchUrl || '').trim() || undefined
-        });
-        return { json: result };
-      }
-      case '/api/search': {
-        const query = String(payload.query || '').trim();
-        if (!query) throw Error('请输入检索关键词。');
-        const key = searchKey();
-        const provider = SHARED.resolveProvider(payload.searchProvider).id;
-        const chosen = SHARED.resolveProvider(provider).provider;
-        if (chosen.needsKey !== false && !key) throw Error(`未配置联网检索 Key：请在「联网调研」里填 ${chosen.keyLabel}（只保存在本机）。`);
-        const result = await SHARED.searchOnce({
-          transport: request => nativeCall('httpRequest', request),
-          subject: promptSubject(),
-          key,
-          query,
-          maxResults: payload.maxResults,
-          channel: payload.channel,
-          provider,
-          url: String(payload.searchUrl || '').trim() || undefined
-        });
-        return { json: result };
-      }      case '/api/fetch': {
-        const target = String(payload.url || '').trim();
-        if (!/^https?:\/\//i.test(target)) throw Error('无效的链接。');
-        // Jina 中转可自定义（真机反馈：手机网络到不了 r.jina.ai，与 searchUrl 同一个思路）
-        const jina = String(payload.jinaBase || SHARED.JINA_DEFAULT).trim().replace(/\/+$/, '') + '/';
-        const hint = `若手机网络到不了 ${jina.replace(/\/$/, '')}，可在「联网调研」里填「Jina 中转地址」后重试，或直接点标题打开原链接。`;
-        let response;
-        try {
-          response = await nativeCall('httpRequest', { url: jina + target, method: 'GET', headers: {} });
-        } catch (error) {
-          throw Error(`抓取原文失败：${error.message}。${hint}`);
-        }
-        if (Number(response.status) >= 400) throw Error(`抓取原文失败（HTTP ${response.status}），该站可能限制抓取或需要登录。${hint}`);
-        const text = SHARED.cleanFetchedText(response.body);
-        return { json: { url: target, length: text.length, content: text.slice(0, SHARED.fetchLimit(payload.limit)), suspicious: SHARED.frameNoiseCount(text) >= 3 } };
-      }
       case '/api/backup': {
         const built = await localBackup(payload && payload.settings);
         historyAppend({ kind: 'backup', bytes: built.bytes.length });

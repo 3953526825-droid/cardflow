@@ -9,20 +9,11 @@ const ROOT = path.join(__dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
 const history = require('./history');
 
-/** 各检索服务商的 Key：沿用 tavilyKey / zhihuKey 的老位置，新服务商读 <providerId>Key（也允许写在 config.search 里） */
-function searchKeyOf(config, providerId) {
-  const direct = config && config[providerId + 'Key'];
-  if (direct) return String(direct).trim();
-  const nested = config && config.search && config.search[providerId + 'Key'];
-  return String(nested || '').trim();
-}
 const proCore = require('../public/core');
 const mediaCards = require('./media');
 const packs = require('./packs');
 async function readPackJson(req) { let raw=''; for await (const part of req) { raw += part; if (raw.length > 200000) throw Error('学科包文件不得超过 200KB。'); } try { return JSON.parse(raw); } catch (_) { throw Error('学科包 JSON 格式错误。'); } }
 const ANKI_URL = process.env.ANKI_URL || 'http://127.0.0.1:8765';
-const JINA_BASE = process.env.ANKI_JINA_BASE || 'https://r.jina.ai/';
-const ZHIHU_BASE = process.env.ANKI_ZHIHU_BASE || 'https://developer.zhihu.com';
 
 /* ===== 学科：一份代码 + 每学科一份配置（subjects/<id>.json 与 config/<id>.config.json）===== */
 const { loadPromptFile, renderTemplate } = require('./prompts');
@@ -30,12 +21,10 @@ const { loadPromptFile, renderTemplate } = require('./prompts');
    安卓壳的浏览器端与 Node 共用同一份实现，免得两条路径慢慢长歪。
    这里取到的还是原来那些同名函数，调用点一个都没动。 ===== */
 const {
-  extractFirstJson, salvageCards, parseGeneratedJson, cardIssue, validate, countCardTypes, cardTitles, escapeExportField, exportFields, exportText, deckForCard, EXPORT_TYPE_LABELS, referenceLimit, buildPrompt, generateMessages, chatRequest, parseGenerated,
+  extractFirstJson, salvageCards, parseGeneratedJson, cardIssue, validate, countCardTypes, cardTitles, escapeExportField, exportFields, exportText, deckForCard, EXPORT_TYPE_LABELS, buildPrompt, generateMessages, chatRequest, parseGenerated,
   generateCards,
-  retryPrompt, parseRetry, RETRY_ANGLES, cleanFetchedText, frameNoiseCount, fetchLimit,
-  PREFERRED_DOMAINS, rankByDomains, cleanSearchResults, tavilySearch
+  retryPrompt, parseRetry, RETRY_ANGLES
 } = require('./shared');
-const { resolveProvider: resolveSearchProvider } = require('./shared');
 const { buildApkg } = require('./apkg');
 const tts = require('./tts');
 const maintenance = require('./maintenance').create({
@@ -63,7 +52,7 @@ function loadSubjects() {
         || process.env.ANKI_CONFIG
         || path.join(ROOT, subject.configFile);
       subject.configFile = configFile;
-      subject.config = { token: '', apiUrl: '', apiKey: '', model: '', tavilyKey: '', zhihuKey: '' };
+      subject.config = { token: '', apiUrl: '', apiKey: '', model: '' };
       try {
         Object.assign(subject.config, JSON.parse(fs.readFileSync(configFile, 'utf8')));
       } catch (error) {
@@ -81,6 +70,8 @@ for (const pack of packs.list()) {
   if (BUILTIN_IDS.has(pack.id)) throw Error('学科包 ID 与内置学科冲突：' + pack.id);
   ALL_SUBJECTS.push(packs.materialize(pack, ALL_SUBJECTS[0]));
 }
+// 基准学科：第一个「内置」学科（非学科包）。学科包页面继承它的整套配色，所以页面 data-subject 用它的 id。
+const BASE_SUBJECT = ALL_SUBJECTS.find(subject => !subject.pack) || ALL_SUBJECTS[0];
 const SELECTED = ARGS.subject ? ALL_SUBJECTS.find(subject => subject.id === ARGS.subject) : null;
 if (ARGS.subject && !SELECTED) {
   console.log(`未知学科：${ARGS.subject}；可用学科：${ALL_SUBJECTS.map(subject => subject.id).join('、')}`);
@@ -150,7 +141,7 @@ function computedValues(subject, solo = false, requestBase = null) {
     .map(item => `<option value="${linkTo(item)}"${item.id === subject.id ? ' selected' : ''}>${item.name}</option>`)
     .join('');
   return {
-    'subject.id': subject.pack ? 'bio' : subject.id,
+    'subject.id': subject.pack ? BASE_SUBJECT.id : subject.id,
     'subject.shortName': subject.shortName,
     'app.name': 'CardFlow',
     'subject.name': subject.name,
@@ -370,7 +361,7 @@ function lanAddresses() {
   return [...lan, ...remote];
 }
 
-// 与 AI 服务商对话（/api/research 的两步定位都要用）。
+// 与 AI 服务商对话（单卡重试要用）。
 async function aiChat(data, content, temperature = 0.2) {
   const response = await fetch(data.url.replace(/\/$/, '') + '/chat/completions', {
     method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${data.key}` },
@@ -383,144 +374,6 @@ async function aiChat(data, content, temperature = 0.2) {
   if (!text) throw new Error('AI 未返回内容。');
   return text;
 }
-/* ===== 检索与调研用到的纯逻辑（偏好站点、结果清洗、Tavily 请求）在 src/shared/search.js：
-   安卓壳的离线页用同一份实现，只是把请求换成了原生桥。这里给它一个基于 fetch 的 transport。 ===== */
-async function httpTransport(request) {
-  const response = await fetch(request.url, {
-    method: request.method || 'GET',
-    headers: request.headers,
-    body: request.body,
-    signal: AbortSignal.timeout(request.timeout || 60000)
-  });
-  return { status: response.status, body: await response.text() };
-}
-/** 测试可以用 ANKI_TAVILY_URL 把检索指向本地假服务（生产环境不设这个变量）。 */
-const withTavilyUrl = options => (process.env.ANKI_TAVILY_URL ? { ...options, url: process.env.ANKI_TAVILY_URL } : options);
-
-// ===== 知乎开放平台：官方搜索走 MCP over SSE（REST 那条路认证不通，MCP 可以）=====
-// 超时上限：SSE 连接 30s、单次 RPC（tools/call）60s。超时后 zhihuSearch 的 finally 会关掉连接，不泄漏。
-// 两个环境变量只给测试用，默认值与上面写的一致。
-const ZHIHU_CONNECT_TIMEOUT = Number(process.env.ANKI_ZHIHU_CONNECT_TIMEOUT || 30000);
-const ZHIHU_RPC_TIMEOUT = Number(process.env.ANKI_ZHIHU_RPC_TIMEOUT || 60000);
-
-class ZhihuMcp {
-  constructor(key, channel) { this.key = key; this.channel = channel; this.pending = new Map(); this.nextId = 100; }
-  async connect() {
-    const res = await fetch(`${ZHIHU_BASE}/api/mcp/${this.channel}/v1/sse`, {
-      headers: { authorization: `Bearer ${this.key}`, accept: 'text/event-stream' },
-      signal: AbortSignal.timeout(ZHIHU_CONNECT_TIMEOUT)
-    });
-    if (!res.ok) throw new Error(`知乎 MCP 连接失败（HTTP ${res.status}）`);
-    this.reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    (async () => {
-      try {
-        for (;;) {
-          const { value, done } = await this.reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          let cut;
-          while ((cut = buffer.indexOf('\n\n')) >= 0) {
-            const chunk = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
-            const line = chunk.split('\n').find(item => item.startsWith('data:'));
-            if (!line) continue;
-            const payload = line.slice(5).trim();
-            if (payload.startsWith('/')) { this.endpoint = payload; continue; }
-            try {
-              const message = JSON.parse(payload);
-              if (message.method) {
-                // 服务端主动发来的请求（如 ping），回空结果即可，绝不能当成我们的响应——
-                // 它的 id 可能与我们的请求 id 撞车
-                if (message.id != null) this.post({ jsonrpc: '2.0', id: message.id, result: {} }).catch(() => {});
-                continue;
-              }
-              if (message.id != null && this.pending.has(message.id)) { const done2 = this.pending.get(message.id); this.pending.delete(message.id); done2(message); }
-            } catch (_) {}
-          }
-        }
-      } catch (_) {}
-    })();
-    const deadline = Date.now() + 15000;
-    while (!this.endpoint && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 50));
-    if (!this.endpoint) throw new Error('知乎 MCP 未返回会话地址');
-  }
-  async post(payload) {
-    const res = await fetch(ZHIHU_BASE + this.endpoint, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${this.key}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(ZHIHU_CONNECT_TIMEOUT)
-    });
-    if (res.status >= 400) throw new Error(`知乎 MCP 请求失败（HTTP ${res.status}）`);
-  }
-  rpc(method, params, timeoutMs) {
-    const id = this.nextId++;
-    return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => { this.pending.delete(id); reject(new Error(`知乎 MCP ${method} 超时`)); }, timeoutMs);
-      this.pending.set(id, message => { clearTimeout(timer); resolve(message); });
-      this.post({ jsonrpc: '2.0', id, method, params }).catch(error => { clearTimeout(timer); this.pending.delete(id); reject(error); });
-    });
-  }
-  async close() {
-    // 超时或出错时也要把 SSE 连接放掉：先 cancel 读取器，再尽力 abort 底层请求
-    try { if (this.reader) await this.reader.cancel(); } catch (_) {}
-    this.reader = null;
-  }
-}
-// 一次知乎检索的完整生命周期：连接 → initialize → tools/call。
-// 无论成功、失败还是超时，finally 都会 cancel 掉 SSE 读取器，连接不会泄漏。
-async function zhihuSearch(key, query, count, channel) {
-  const client = new ZhihuMcp(key, channel);
-  try {
-    await client.connect();
-    await client.rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'anki-card-app', version: '1.0' } }, Math.min(20000, ZHIHU_RPC_TIMEOUT));
-    await client.post({ jsonrpc: '2.0', method: 'notifications/initialized', params: {} });
-    const call = await client.rpc('tools/call', { name: channel, arguments: { query, count } }, ZHIHU_RPC_TIMEOUT);
-    if (call?.error) throw new Error(`知乎搜索失败：${call.error.message || JSON.stringify(call.error).slice(0, 160)}`);
-    const text = (call?.result?.content || []).map(item => item.text || '').join('');
-    if (call?.result?.isError) throw new Error(`知乎搜索报错：${text.slice(0, 160)}`);
-    const results = [...text.matchAll(/<search_item([^>]*)>([\s\S]*?)<\/search_item>/g)].map(match => {
-      const attrs = {};
-      for (const a of match[1].matchAll(/(\w+)="([^"]*)"/g)) attrs[a[1]] = a[2];
-      return {
-        title: String(attrs.title || '').trim(),
-        url: String(attrs.url || '').split('?')[0],
-        content: match[2].replace(/\\n/g, ' ').replace(/\s+/g, ' ').trim()
-      };
-    });
-    if (!results.length) throw new Error(`知乎 ${channel} 未返回结果（原始响应：${JSON.stringify(call).slice(0, 240)}）`);
-    return results;
-  } finally { await client.close(); }
-}
-// 统一检索入口：
-//   - 配了知乎 Key 且走知乎通道时优先知乎官方通道；知乎失败（超时/协议错误/额度用尽/结构异常）
-//     不能让整个调研挂掉 —— 自动回退 Tavily，并在 provider 里标出来。
-//   - 两个通道各自独立：zhihu 失败不影响 global，反之亦然（每次调用各自回退）。
-async function webSearch(subject, tavilyKey, query, maxResults, options = {}) {
-  const channel = options.channel;
-  const useZhihu = subject.config.zhihuKey && (channel === 'zhihu' || channel === 'global');
-  if (useZhihu) {
-    const label = channel === 'global' ? '知乎全网搜索' : '知乎站内搜索';
-    try {
-      const raw = await zhihuSearch(subject.config.zhihuKey, query, maxResults, channel === 'global' ? 'global_search' : 'zhihu_search');
-      const cleaned = cleanSearchResults(raw, subject.search.preferredDomains);
-      let results = options.domains && options.domains.length ? rankByDomains(cleaned.results, options.domains) : cleaned.results;
-      if (options.keep) results = results.slice(0, options.keep);
-      return { query, answer: '', results, dropped: cleaned.dropped, provider: label };
-    } catch (error) {
-      const reason = (error && error.message) || String(error);
-      if (!tavilyKey) throw new Error(`${label}失败，而且没有配置 Tavily 兜底通道：${reason}`);
-      console.log(`${label}失败，回退 Tavily：${reason}`);
-      const found = await tavilySearch(httpTransport, tavilyKey, query, maxResults, withTavilyUrl(options));
-      return { ...found, provider: `${label}（失败已回退 Tavily）`, degradedFrom: label, degradedReason: reason };
-    }
-  }
-  const found = await tavilySearch(httpTransport, tavilyKey, query, maxResults, withTavilyUrl(options));
-  return { ...found, provider: 'Tavily 全网' };
-}
-
-
 // 笔记类型的字段名由 Anki 决定，不同版本/不同模板并不一样：
 //   Basic → Front / Back；Cloze → 新版是 Text / Back Extra，旧版是 Text / Extra。
 // 写死字段名会让第二个字段被 AnkiConnect 静默丢掉（曾经因此丢掉填空卡的备注），所以按位置取真实字段名。
@@ -541,7 +394,7 @@ async function buildNoteFields(modelName, first, second, fallback) {
 /** 文件名里的时间戳：2026-09-21-1432（本地时间） */
 function logHistory(entry) {
   const parts = [new Date(entry.t).toISOString(), `[${entry.subject}]`, entry.kind];
-  if (entry.kind === 'generate') parts.push(`${entry.total} 张（普通 ${entry.basic} / 填空 ${entry.cloze}）`, `模型 ${entry.model}`, `调研 ${entry.referenceChars} 字`, `${entry.ms}ms`);
+  if (entry.kind === 'generate') parts.push(`${entry.total} 张（普通 ${entry.basic} / 填空 ${entry.cloze}）`, `模型 ${entry.model}`, `${entry.ms}ms`);
   else if (entry.kind === 'import') parts.push(`牌组 ${entry.deck}`, `新增 ${entry.added} 跳过 ${entry.skipped}（共 ${entry.requested}）`, `${entry.ms}ms`);
   else if (entry.kind === 'export') parts.push(`${entry.type} ${entry.count} 张`);
   if (entry.error) parts.push(`失败：${entry.error}`);
@@ -574,12 +427,12 @@ function resolveRequest(pathname) {
 function subjectPickerPage() {
   const escapeHtml = value => String(value).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
   const items = ALL_SUBJECTS
-    .map(subject => `<li data-id="${subject.id}" data-name="${escapeHtml(subject.name)}"><a class="packLink" href="${mountOf(subject)}"><span class="packIcon" aria-hidden="true">${subject.pack ? '学' : subject.id === 'bio' ? '生' : '化'}</span><span class="packText"><b>${escapeHtml(subject.name)}</b><span>${escapeHtml(subject.exam || '高考')} · ${escapeHtml(subject.subject || subject.name.replace(/^高中/,''))}</span></span><span class="packArrow" aria-hidden="true">›</span></a>${subject.pack ? `<div class="packTools"><button data-edit="${subject.id}">编辑</button><button data-export="${subject.id}">导出</button><button data-delete="${subject.id}">删除</button></div>` : ''}</li>`)
+    .map(subject => `<li data-id="${subject.id}" data-name="${escapeHtml(subject.name)}"><a class="packLink" href="${mountOf(subject)}"><span class="packIcon" aria-hidden="true">${escapeHtml(subject.pack ? '学' : subject.name.slice(0, 1) || '制')}</span><span class="packText"><b>${escapeHtml(subject.name)}</b><span>${escapeHtml(subject.exam || '高考')} · ${escapeHtml(subject.subject || subject.name.replace(/^高中/,''))}</span></span><span class="packArrow" aria-hidden="true">›</span></a>${subject.pack ? `<div class="packTools"><button data-edit="${subject.id}">编辑</button><button data-export="${subject.id}">导出</button><button data-delete="${subject.id}">删除</button></div>` : ''}</li>`)
     .join('');
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>CardFlow · 卡流</title><link rel="manifest" href="/manifest.json"><meta name="theme-color" content="#2269d1"><link rel="apple-touch-icon" href="/icon-cardflow-192.png"><link rel="icon" href="/icon-cardflow-192.png">
 <link rel="stylesheet" href="/picker.css?v=1">
 
-</head><body><main class="page"><header class="hero"><img class="heroMark" src="/icon-cardflow-192.png" alt="" width="72" height="72"><button id="globalSettings" type="button" class="settingsTrigger" aria-label="全局设置" title="全局设置"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 4.4a7.6 7.6 0 1 0 0 15.2 7.6 7.6 0 0 0 0-15.2Zm0 3.6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/><rect x="10.75" y="1.2" width="2.5" height="4.6" rx="1.2"/><rect x="10.75" y="18.2" width="2.5" height="4.6" rx="1.2"/><rect x="1.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><rect x="18.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><g transform="rotate(45 12 12)"><rect x="10.75" y="1.2" width="2.5" height="4.6" rx="1.2"/><rect x="10.75" y="18.2" width="2.5" height="4.6" rx="1.2"/><rect x="1.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><rect x="18.2" y="10.75" width="4.6" height="2.5" rx="1.2"/></g></svg></button><div class="heroCopy"><p class="eyebrow">CARD MAKING FOR EXAMS</p><h1>CardFlow<small>卡流</small></h1><p class="tagline">拍照 → 卡片 → Anki</p></div></header><section aria-labelledby="packsHeading"><div class="sectionHead"><h2 id="packsHeading">选择学科包</h2><p>选一个科目，开始制卡</p></div><ul class="packList" id="packList">${items}</ul></section><details class="manager" id="packManager"><summary><span class="managerIcon" aria-hidden="true">＋</span><span><span class="managerTitle">导入学科包</span><span class="managerHint">从 AI 生成的 JSON 导入新考试科目</span></span><span class="managerChevron" aria-hidden="true">›</span></summary><div class="managerInner"><p class="helper">复制提示词交给 AI 生成学科包，将得到的 JSON 粘贴或选择文件。校验预览通过后再保存。</p><label class="fieldLabel" for="packToken">生物入口访问口令</label><input id="packToken" type="password" autocomplete="current-password" placeholder="已保存口令时可留空"><label class="fieldLabel" for="packText">学科包 JSON</label><textarea id="packText" rows="7" placeholder="在此粘贴生成的 JSON"></textarea><div class="fileRow"><label class="fieldLabel" for="packFile">或者选择文件</label><input id="packFile" type="file" accept=".json,application/json"></div><div class="actions"><button id="packGuide" type="button">复制 AI 生成提示词</button><button id="packPreview" type="button">校验预览</button><button id="packImport" class="primary" type="button" disabled>确认导入</button></div><pre id="packStatus" role="status" aria-live="polite"></pre></div></details><p class="footer">内置生物、化学的口令各自独立；新学科包沿用生物入口的口令。口令不会写入导出的文件。</p><script src="/core.js"></script><script src="/cardflow.js"></script><script src="/settings.js"></script></main></body></html>`;
+</head><body><main class="page"><header class="hero"><img class="heroMark" src="/icon-cardflow-192.png" alt="" width="72" height="72"><button id="globalSettings" type="button" class="settingsTrigger" aria-label="全局设置" title="全局设置"><svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M12 4.4a7.6 7.6 0 1 0 0 15.2 7.6 7.6 0 0 0 0-15.2Zm0 3.6a4 4 0 1 1 0 8 4 4 0 0 1 0-8Z"/><rect x="10.75" y="1.2" width="2.5" height="4.6" rx="1.2"/><rect x="10.75" y="18.2" width="2.5" height="4.6" rx="1.2"/><rect x="1.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><rect x="18.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><g transform="rotate(45 12 12)"><rect x="10.75" y="1.2" width="2.5" height="4.6" rx="1.2"/><rect x="10.75" y="18.2" width="2.5" height="4.6" rx="1.2"/><rect x="1.2" y="10.75" width="4.6" height="2.5" rx="1.2"/><rect x="18.2" y="10.75" width="4.6" height="2.5" rx="1.2"/></g></svg></button><div class="heroCopy"><p class="eyebrow">CARD MAKING FOR EXAMS</p><h1>CardFlow<small>卡流</small></h1><p class="tagline">拍照 → 卡片 → Anki</p></div></header><section aria-labelledby="packsHeading"><div class="sectionHead"><h2 id="packsHeading">选择学科包</h2><p>选一个科目，开始制卡</p></div><ul class="packList" id="packList">${items}</ul></section><details class="manager" id="packManager"><summary><span class="managerIcon" aria-hidden="true">＋</span><span><span class="managerTitle">导入学科包</span><span class="managerHint">从 AI 生成的 JSON 导入新考试科目</span></span><span class="managerChevron" aria-hidden="true">›</span></summary><div class="managerInner"><p class="helper">复制提示词交给 AI 生成学科包，将得到的 JSON 粘贴或选择文件。校验预览通过后再保存。</p><label class="fieldLabel" for="packToken">入口访问口令</label><input id="packToken" type="password" autocomplete="current-password" placeholder="已保存口令时可留空"><label class="fieldLabel" for="packText">学科包 JSON</label><textarea id="packText" rows="7" placeholder="在此粘贴生成的 JSON"></textarea><div class="fileRow"><label class="fieldLabel" for="packFile">或者选择文件</label><input id="packFile" type="file" accept=".json,application/json"></div><div class="actions"><button id="packGuide" type="button">复制 AI 生成提示词</button><button id="packPreview" type="button">校验预览</button><button id="packImport" class="primary" type="button" disabled>确认导入</button></div><pre id="packStatus" role="status" aria-live="polite"></pre></div></details><p class="footer">内置生物、化学的口令各自独立；新学科包沿用生物入口的口令。口令不会写入导出的文件。</p><script src="/core.js"></script><script src="/cardflow.js"></script><script src="/settings.js"></script></main></body></html>`;
 }
 
 /**
@@ -605,7 +458,7 @@ function makeHandler(options = {}) {
     // Pack management is restricted to the primary (bio) access token; never accept cookie/query credentials here.
     if (MULTI && !soloSubject && pathname.startsWith('/api/packs')) {
       const primary = ALL_SUBJECTS[0];
-      if (!primary.config.token || !req.headers['x-anki-token'] || !authorized(primary, req, new URL(req.url, 'http://localhost'))) return json(res, 401, { error: '请先输入生物入口的访问口令以管理学科包。' });
+      if (!primary.config.token || !req.headers['x-anki-token'] || !authorized(primary, req, new URL(req.url, 'http://localhost'))) return json(res, 401, { error: '请先输入入口访问口令以管理学科包。' });
       if (pathname === '/api/packs' && req.method === 'GET') return json(res, 200, { packs: ALL_SUBJECTS.map(s => ({id:s.id,name:s.name,exam:s.exam||'高考',subject:s.subject||s.name.replace(/^高中/,'') ,builtin:BUILTIN_IDS.has(s.id)})) });
       if (pathname === '/api/packs/validate' && req.method === 'POST') {
         try { const data=await readPackJson(req); packs.validate(data); if (ALL_SUBJECTS.some(s=>s.id===data.id && (!s.pack || url.searchParams.get('edit') !== data.id))) throw Error('学科包 ID 已存在，请换一个 id。');
@@ -685,7 +538,7 @@ function makeHandler(options = {}) {
       if (publicApi && subject.config.token && requestToken(req, url) && !authorized(subject, req, url)) return json(res, 401, { error: '未授权：请输入正确的访问口令。' });
     }
     const CONFIG = subject.config;
-    if (route === '/api/config') return json(res, 200, { apiUrl: CONFIG.apiUrl, model: CONFIG.model, hasKey: Boolean(CONFIG.apiKey), hasSearch: Boolean(CONFIG.tavilyKey || CONFIG.zhihuKey), hasZhihu: Boolean(CONFIG.zhihuKey), tts: TTS_AVAILABLE });
+    if (route === '/api/config') return json(res, 200, { apiUrl: CONFIG.apiUrl, model: CONFIG.model, hasKey: Boolean(CONFIG.apiKey), tts: TTS_AVAILABLE });
     // 体检：除了版本号，再摸一下集合能不能用 —— 「两个 Anki 抢 8765」这种情况下版本号是通的，
     // 只有碰集合才会报错，不查的话首页会显示「已连接」，用户要等导入才发现不对。
     if (route === '/api/health') {
@@ -754,82 +607,6 @@ function makeHandler(options = {}) {
       if (!subject.postprocess) return json(res, 404, { error: '接口不存在。' });
       return json(res, 200, subject.postprocess.normalizePayload(JSON.parse(await body(req))));
     }
-    if (route === '/api/research' && req.method === 'POST') {
-      const data = withServerDefaults(subject, JSON.parse(await body(req)));
-      if (!data.url || !data.key || !data.model || !Array.isArray(data.images) || (!data.images.length && !String(data.sourceText || '').trim())) throw new Error('缺少 API、模型或图片。');
-      if (data.sourceText && (typeof data.sourceText !== 'string' || data.sourceText.length>100000)) throw Error('资料文字不得超过 10 万字。');
-      const searchProvider = resolveSearchProvider(data.searchProvider).id;
-      const searchNeedsKey = resolveSearchProvider(searchProvider).provider.needsKey !== false;
-      const searchKey = String(data.searchKey || searchKeyOf(CONFIG, searchProvider) || (searchProvider === 'tavily' ? CONFIG.tavilyKey : '') || '').trim();
-      if (!CONFIG.zhihuKey && searchNeedsKey && !searchKey) throw new Error(`未配置联网检索 Key：请在 config.json 中填写 ${searchProvider}Key。`);
-
-      // 第 1 步（保守策略）：只认知识主题，不猜教材版本与章节位置，避免编造
-      const identify = extractFirstJson(await aiChat(data, [
-        { type: 'text', text: renderTemplate(subject.prompts.identify, {}) },
-        ...(data.sourceText ? [{type:'text',text:'用户提供的教材原文：\n'+data.sourceText}] : []),
-        ...data.images.map(image => ({ type: 'image_url', image_url: { url: image } }))
-      ], 0.1));
-      const topicSeed = String(identify.topic || '').trim() || String((Array.isArray(identify.keypoints) && identify.keypoints[0]) || '').trim();
-      if (!topicSeed) throw new Error('未能从图片判断出知识主题，请改用手动检索。');
-
-      // 第 2 步：按“学科 + 主题 + 章节内容”检索该章节的教材内容
-      const catalogQuery = `${subject.search.subjectPrefix} ${topicSeed} ${subject.search.catalogSuffix}`;
-      const catalog = await webSearch(subject, searchKey, catalogQuery, 8, { channel: 'global' });
-
-      // 第 3 步：用目录证据锁定精确位置，再生成考情检索词
-      const evidence = catalog.results.slice(0, 5).map(item => `【${item.title}】${String(item.content || '').slice(0, 900)}`).join('\n');
-      const locked = extractFirstJson(await aiChat(data, [
-        { type: 'text', text: renderTemplate(subject.prompts.locate, {
-          topic: topicSeed,
-          keypoints: JSON.stringify(identify.keypoints || []),
-          evidence: evidence || '（无）'
-        }) }
-      ], 0.1));
-
-      // 第 4 步：锁定之后再搜考情（最多 2 条）
-      const queries = (Array.isArray(locked.examQueries) ? locked.examQueries : []).map(item => String(item || '').trim()).filter(Boolean).slice(0, 2);
-      if (!queries.length) throw new Error('未能生成考情检索词，请重试或改用手动检索。');
-      // 考情检索：知乎站内（考点总结）+ 全网（一轮复习讲义，带真题出处/高频标注）两个通道合并
-      const exams = [];
-      const seenAcross = new Set();   // 跨检索词去重：两个检索词重复命中的内容不再重复出现
-      for (const query of queries) {
-        const [fromZhihu, fromGlobal] = await Promise.all([
-          webSearch(subject, searchKey, query, 6, { channel: 'zhihu' }).catch(() => null),
-          webSearch(subject, searchKey, query, 6, { channel: 'global' }).catch(() => null)
-        ]);
-        if (!fromZhihu && !fromGlobal) throw new Error(`考情检索失败：${query}`);
-        // 两个通道各取前 3 条，避免知乎结果把教辅站结果全部挤掉
-        const rankedZhihu = rankByDomains((fromZhihu && fromZhihu.results) || [], subject.search.preferredDomains);
-        const rankedGlobal = rankByDomains((fromGlobal && fromGlobal.results) || [], subject.search.preferredDomains);
-        const balanced = rankedZhihu.slice(0, 3).concat(rankedGlobal.slice(0, 3), rankedZhihu.slice(3), rankedGlobal.slice(3));
-        const unique = [];
-        const seenLocal = new Set();
-        for (const item of balanced) {
-          if (unique.length >= 6) break;
-          if (seenLocal.has(item.url)) continue;
-          seenLocal.add(item.url);
-          unique.push(item);
-        }
-        const fresh = [];
-        const repeated = [];
-        unique.forEach(item => {
-          if (seenAcross.has(item.url)) repeated.push(item);
-          else { seenAcross.add(item.url); fresh.push(item); }
-        });
-        exams.push({
-          query,
-          answer: '',
-          results: fresh.concat(repeated).slice(0, 6),
-          dropped: ((fromZhihu && fromZhihu.dropped) || 0) + ((fromGlobal && fromGlobal.dropped) || 0),
-          provider: [fromZhihu && fromZhihu.provider, fromGlobal && fromGlobal.provider].filter(Boolean).join(' + ') || '未知'
-        });
-      }
-      return json(res, 200, {
-        identify: { topic: identify.topic || topicSeed, keypoints: Array.isArray(identify.keypoints) ? identify.keypoints : [] },
-        position: locked.position || '', topic: locked.topic || topicSeed,
-        catalogQuery, catalog: catalog.results, examQueries: queries, exams
-      });
-    }
     // 二维码用：本机可用的内网地址与端口（**绝不返回口令**，前端自己把 token 拼上去）
     if (route === '/api/network') {
       const picked = pickAddresses(os.networkInterfaces());
@@ -858,36 +635,6 @@ function makeHandler(options = {}) {
         'Cache-Control': 'no-store'
       });
       return res.end(exportText(picked, subject.anki.defaultTags || []));
-    }
-    if (route === '/api/fetch' && req.method === 'POST') {
-      const data = JSON.parse(await body(req));
-      const target2 = String(data.url || '').trim();
-      if (!/^https?:\/\//i.test(target2)) throw new Error('无效的链接。');
-      // Jina 中转可自定义（手机网络到不了 r.jina.ai 时，与 searchUrl 同一个思路）
-      const jina = String(data.jinaBase || JINA_BASE).trim().replace(/\/+$/, '') + '/';
-      let response;
-      try {
-        response = await fetch(jina + target2, { signal: AbortSignal.timeout(90000) });
-      } catch (error) { throw new Error(`抓取原文失败：${error.message}`); }
-      if (!response.ok) throw new Error(`抓取原文失败（HTTP ${response.status}），该站可能限制抓取或需要登录。`);
-      const markdown = await response.text();
-      const text = cleanFetchedText(markdown);
-      const limit = fetchLimit(data.limit);
-      const frameNoise = frameNoiseCount(text);
-      return json(res, 200, { url: target2, length: text.length, content: text.slice(0, limit), suspicious: frameNoise >= 3 });
-    }
-    if (route === '/api/search' && req.method === 'POST') {
-      const data = JSON.parse(await body(req));
-      const query = String(data.query || '').trim();
-      if (!query) throw new Error('请输入检索关键词。');
-      // 服务商可选（Tavily / 博查 / Serper / Bing / Brave / Exa / 自建 SearXNG）；Key 用哪家就配哪家的
-      const providerId = resolveSearchProvider(data.provider).id;
-      const providerNeedsKey = resolveSearchProvider(providerId).provider.needsKey !== false;
-      const key = String(data.key || searchKeyOf(CONFIG, providerId) || (providerId === 'tavily' ? CONFIG.tavilyKey : '') || '').trim();
-      if (providerNeedsKey && !key && !CONFIG.zhihuKey) throw new Error(`未配置联网检索 Key：请在 config.json 中填写 ${providerId}Key。`);
-      const maxResults = Math.min(Math.max(Number(data.maxResults) || 5, 1), 10);
-      const found = await webSearch(subject, key, query, maxResults, { domains: subject.search.preferredDomains, channel: data.channel || 'zhihu', provider: providerId, url: String(data.searchUrl || '').trim() || undefined });
-      return json(res, 200, { query: found.query, answer: found.answer, results: found.results, dropped: found.dropped, provider: found.provider });
     }
     if (route === '/api/history/card' && req.method === 'POST') {
       const data = JSON.parse(await body(req));
@@ -930,7 +677,6 @@ function makeHandler(options = {}) {
         const result = await generate(subject, payload);
         const entry = record(subject, {
           kind: 'generate', ms: Date.now() - started, model: payload.model,
-          referenceChars: String(payload.reference || '').trim().length,
           deck: String(payload.deck || ''),
           ...countCardTypes(result && result.cards),
           // 整批卡片都存下来：历史页里能「载入这批卡片」回到主界面继续检查/修改/导入
@@ -1151,10 +897,9 @@ if (require.main === module) {
 
 // 测试入口：直接运行服务时不使用这些导出。
 module.exports = {
-  handler, buildPrompt, generate, validate, extractFirstJson, withServerDefaults, referenceLimit,
+  handler, buildPrompt, generate, validate, extractFirstJson, withServerDefaults,
   ankiErrorText, countCardTypes, cardTitles, history, cardIssue, retryCard,
-  rankByDomains, cleanSearchResults, webSearch, zhihuSearch,
-  lanAddresses, pickAddresses, isFakeIp, ZhihuMcp, renderTemplate, renderSubjectTemplate, mountOf,
+  lanAddresses, pickAddresses, isFakeIp, renderTemplate, renderSubjectTemplate, mountOf,
   exportFields, exportText, escapeExportField, stampNow,
-  ALL_SUBJECTS, SERVING, MULTI, PORT, HTTPS_PORT, ANKI_URL, JINA_BASE, ZHIHU_BASE
+  ALL_SUBJECTS, SERVING, MULTI, PORT, HTTPS_PORT, ANKI_URL
 };

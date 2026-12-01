@@ -164,8 +164,6 @@ function create(options) {
         apiUrlOrigin: sanitizeUrl(config.apiUrl),
         model: config.model || '',
         hasApiKey: Boolean(config.apiKey),
-        hasTavilyKey: Boolean(config.tavilyKey),
-        hasZhihuKey: Boolean(config.zhihuKey),
         hasToken: Boolean(config.token),
         ttsAvailable: Boolean(context.tts)
       },

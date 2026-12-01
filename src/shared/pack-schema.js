@@ -62,7 +62,6 @@ function packCopy(base, x) {
     ...base.copy,
     title: x.name,
     subtitle: x.description || (x.exam + ' · ' + x.subject),
-    searchPlaceholder: '检索词（考点、难点、易错点都可以）',
     newDeckPlaceholder: '新牌组名称',
     extraRulesPlaceholder: '本次额外的生成要求（可选）'
   };
@@ -95,7 +94,7 @@ const OFFLINE_MATHJAX = "<script>window.MathJax={paths:{'[tex]':'/vendor/mathjax
 
 /**
  * 学科包页面：把「基础学科页」（打包时渲染好的生物页）改成这个包的页面。
- * 两者只差这几处：标题、学科名、副标题、学科下拉、卡片数量上下限、检索词占位符、内联 __SUBJECT__、app.js 的版本号。
+ * 两者只差这几处：标题、学科名、副标题、学科下拉、卡片数量上下限、内联 __SUBJECT__、app.js 的版本号。
  * 少一处就抛错，这样模板或者学科包字段变了会立刻暴露，而不是悄悄拼出一个怪页面。
  */
 function packPageFromBase(baseHtml, baseSubject, pack, subjects) {
@@ -111,7 +110,6 @@ function packPageFromBase(baseHtml, baseSubject, pack, subjects) {
   must(`<span>${baseSubject.copy.subtitle}</span>`, `<span>${subject.copy.subtitle}</span>`, '副标题');
   must(`id="minCards" type="number" min="1" max="100" value="${baseSubject.cardCount.min}"`, `id="minCards" type="number" min="1" max="100" value="${subject.cardCount.min}"`, '最少卡片数');
   must(`id="maxCards" type="number" min="1" max="100" value="${baseSubject.cardCount.max}"`, `id="maxCards" type="number" min="1" max="100" value="${subject.cardCount.max}"`, '最多卡片数');
-  must(`<input id="searchQuery" placeholder="${baseSubject.copy.searchPlaceholder}">`, `<input id="searchQuery" placeholder="${subject.copy.searchPlaceholder}">`, '检索词占位符');
   must(`<script src="/app.js?v=${baseSubject.assetVersion}">`, `<script src="/app.js?v=${subject.assetVersion}">`, 'app.js 版本号');
   // 这两处也是基础学科写死的文案（新牌组名示例「如 细胞」、额外规则示例「组织液、血浆、淋巴液」）
   must(`placeholder="${baseSubject.copy.newDeckPlaceholder}"`, `placeholder="${subject.copy.newDeckPlaceholder}"`, '新牌组名示例');

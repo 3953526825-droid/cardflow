@@ -7,8 +7,5 @@ module.exports = {
   ...require('./cards'),
   ...require('./prompt'),
   ...require('./generate'),
-  ...require('./media-note'),
-  ...require('./webfetch'),
-  ...require('./search'),
-  ...require('./research')
+  ...require('./media-note')
 };

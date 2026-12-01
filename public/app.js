@@ -236,14 +236,13 @@ function moveImage(index, delta) {
 function redrawImages() {
   const area = byId('thumbs');
   area.innerHTML = '';
+  const total = state.images.length;
   state.images.forEach((image, index) => {
     const item = document.createElement('div');
     item.className = 'thumb';
-    // 序号角标：一眼看清发给 AI 的顺序
-    const order = document.createElement('div');
-    order.className = 'thumbOrder';
-    order.textContent = String(index + 1);
-    order.style.cssText = 'position:absolute;left:3px;top:3px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:#2269d1;color:#fff;font-size:11px;line-height:16px;text-align:center;font-weight:700;pointer-events:none';
+    // 图片区：左上角序号 = 发给 AI 的顺序；图上不放任何操作按钮，点图只做「放大看压缩效果」
+    const pic = document.createElement('div');
+    pic.className = 'thumbPic';
     const img = document.createElement('img');
     img.src = thumbSrc(image);
     img.alt = `教材图片 ${index + 1}`;
@@ -251,37 +250,49 @@ function redrawImages() {
     img.decoding = 'async';
     img.title = '点击查看压缩后的效果';
     img.onclick = () => openImagePreview(index);
+    const order = document.createElement('div');
+    order.className = 'thumbOrder';
+    order.textContent = String(index + 1);
+    order.title = `第 ${index + 1} 张（发给 AI 的顺序）`;
+    pic.append(img, order);
+    // 压缩信息：放在图下面，不再盖在图上
     const chip = document.createElement('div');
+    chip.className = 'thumbChip';
     chip.textContent = thumbChipText(image);
-    chip.style.cssText = 'position:absolute;left:3px;right:3px;bottom:3px;padding:1px 4px;border-radius:6px;background:rgba(10,26,42,.74);color:#fff;font-size:10px;line-height:1.35;text-align:center;pointer-events:none';
-    const remove = document.createElement('button');
-    remove.title = '移除';
-    remove.textContent = '×';
-    remove.onclick = () => { URL.revokeObjectURL(image.url); state.images.splice(index, 1); redrawImages(); updateImageSummary(); };
-    item.append(img, order, remove, chip);
-    if (state.images.length > 1) {
-      const bar = document.createElement('div');
-      bar.className = 'thumbMove';
-      bar.style.cssText = 'position:absolute;right:3px;top:3px;display:flex;flex-direction:column;gap:2px';
+    // 操作条：左边是排序（中性色的一组「‹ ›」），右边是删除（红色、带文字），两类操作隔开、颜色不同
+    const bar = document.createElement('div');
+    bar.className = 'thumbBar';
+    if (total > 1) {
+      const move = document.createElement('div');
+      move.className = 'thumbMove';
       const up = document.createElement('button');
       up.type = 'button';
       up.className = 'thumbUp';
-      up.title = '上移（缩小序号＝排在前面）';
-      up.textContent = '▲';
-      up.style.cssText = 'width:22px;height:20px;min-width:0;min-height:0;padding:0;font-size:10px;line-height:1;border-radius:6px';
+      up.title = '前移一位（序号变小）';
+      up.setAttribute('aria-label', `第 ${index + 1} 张前移一位`);
+      up.textContent = '‹';
       up.disabled = index === 0;
       up.onclick = () => moveImage(index, -1);
       const down = document.createElement('button');
       down.type = 'button';
       down.className = 'thumbDown';
-      down.title = '下移（放大序号＝排在后面）';
-      down.textContent = '▼';
-      down.style.cssText = 'width:22px;height:20px;min-width:0;min-height:0;padding:0;font-size:10px;line-height:1;border-radius:6px';
-      down.disabled = index === state.images.length - 1;
+      down.title = '后移一位（序号变大）';
+      down.setAttribute('aria-label', `第 ${index + 1} 张后移一位`);
+      down.textContent = '›';
+      down.disabled = index === total - 1;
       down.onclick = () => moveImage(index, 1);
-      bar.append(up, down);
-      item.append(bar);
+      move.append(up, down);
+      bar.append(move);
     }
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'thumbDel';
+    remove.title = '移除这张图片';
+    remove.setAttribute('aria-label', `移除第 ${index + 1} 张图片`);
+    remove.textContent = '删除';
+    remove.onclick = () => { URL.revokeObjectURL(image.url); state.images.splice(index, 1); redrawImages(); updateImageSummary(); };
+    bar.append(remove);
+    item.append(pic, chip, bar);
     area.append(item);
   });
 }
@@ -447,21 +458,6 @@ async function syncAnki(options = {}) {
   }
 }
 function toDataUrl(file) { return new Promise((resolve, reject) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.onerror = reject; reader.readAsDataURL(file); }); }
-const SEARCH_PROVIDER_KEY = 'cardflow.searchProvider';
-/** Jina 中转地址记在本机（与检索服务商同一套思路，刷新/重开 App 都不丢）。 */
-const JINA_URL_KEY = 'cardflow.jinaUrl';
-/** 检索服务商：下拉里选了就用它，没选就按记在本机的来 */
-function searchProviderValue() { const select = byId('searchProvider'); return select && select.value ? select.value : (localStorage.getItem(SEARCH_PROVIDER_KEY) || undefined); }
-/** 自建实例 / 自建中转的接口地址（可留空） */
-function searchUrlValue() { const input = byId('searchUrl'); return input && input.value.trim() ? input.value.trim() : undefined; }
-/** Jina 中转地址（可留空）：手机网络到不了 r.jina.ai 时，在「联网调研」里填一个能到的中转。
-    输入框里没填就用本机记下的；两处都空 = 用默认 r.jina.ai。 */
-function jinaUrlValue() {
-  const input = byId('jinaUrl');
-  const typed = input && input.value.trim();
-  if (typed) return typed;
-  try { return localStorage.getItem(JINA_URL_KEY) || undefined; } catch (_) { return undefined; }
-}
 function cleanJson(value) { const text = value.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, ''); const obj = text.indexOf('{'), arr = text.indexOf('['); const useArray = arr >= 0 && (obj < 0 || arr < obj); const a = useArray ? arr : obj, b = useArray ? text.lastIndexOf(']') : text.lastIndexOf('}'); return a >= 0 && b >= a ? text.slice(a, b + 1) : text; }
 function parsedCards() { const data = JSON.parse(cleanJson(byId('json').value)); if (Array.isArray(data)) return { cards: data }; const shared = window.CardFlowShared; return shared && shared.normalizeCards ? shared.normalizeCards(data) : data; }
 /* ===== 调研补充的卡片：预览里直接标出来，不用你自己去翻标签核对 =====
@@ -816,9 +812,7 @@ function generateBody(images) {
     maxCards: byId('maxCards').value,
     extraRules: byId('extraRules').value,
     deepThinking: byId('deepThinking') ? byId('deepThinking').checked : false,
-    reference: byId('reference').value,
-    deck: state.selectedDeck || '',
-    maxReference: limits().total
+    deck: state.selectedDeck || ''
   };
   const types = enabledCardTypes();
   if (types) body.enabledTypes = [...types];
@@ -1240,16 +1234,6 @@ if (byId('groupExample')) byId('groupExample').onchange = event => setGroupExamp
 if (byId('groupExampleClear')) byId('groupExampleClear').onclick = event => { event.preventDefault(); setGroupExample(null); byId('groupExample').value = ''; };
 syncImagePresetSelect();
 if (byId('imgQuality')) byId('imgQuality').onchange = () => { saveConfig(); recompressAllImages(); };
-/* Jina 中转地址：填一次记在本机（刷新/重开 App 自动回填；清空输入框就把记录删掉） */
-if (byId('jinaUrl')) {
-  try { byId('jinaUrl').value = localStorage.getItem(JINA_URL_KEY) || ''; } catch (_) { /* 读不到本机存储就留空 */ }
-  byId('jinaUrl').onchange = () => {
-    try {
-      const value = byId('jinaUrl').value.trim();
-      if (value) localStorage.setItem(JINA_URL_KEY, value); else localStorage.removeItem(JINA_URL_KEY);
-    } catch (_) { /* 隐私模式下写不进去也不影响本次使用 */ }
-  };
-}
 byId('imagePreviewClose').onclick = closeImagePreview;
 byId('imagePreviewImg').onclick = toggleImagePreviewZoom;
 if (byId('syncAnki')) byId('syncAnki').onclick = () => syncAnki();
@@ -1438,42 +1422,6 @@ async function loadServerConfig() {
     if (!savedModel && data.model) { byId('model').innerHTML = ''; addModel(data.model); }
     byId('apiKey').placeholder = data.hasKey ? '留空即用已配置的 Key' : '填一次就记住（只保存在本机）';
     byId('keyHint').textContent = data.hasKey ? '已配置好 Key：此处留空即可。' : '还没配置 Key：在这里填一次，只保存在本机。';
-    if (!data.hasSearch) byId('searchHint').textContent = '⚠ 还没配置检索 Key（联网调研要用），填上就能用。';
-    if (byId('searchChannel')) {
-      // 不替用户预设检索通道（真机反馈）：只把后端用不了的那个禁掉，默认选项就按页面里写的来。
-      const channel = byId('searchChannel');
-      for (const option of channel.options) if (option.value === 'zhihu') option.disabled = !data.hasZhihu;
-      if (channel.selectedOptions[0] && channel.selectedOptions[0].disabled) {
-        const usable = [...channel.options].find(option => !option.disabled);
-        if (usable) channel.value = usable.value;
-      }
-    }
-    // 检索服务商下拉：清单来自服务端（/api/config）或共享层；选过的记在本机
-    if (byId('searchProvider')) {
-      const providers = (data.searchProviders && data.searchProviders.length) ? data.searchProviders
-        : (window.CardFlowShared && window.CardFlowShared.listSearchProviders ? window.CardFlowShared.listSearchProviders() : []);
-      const select = byId('searchProvider');
-      if (providers.length) {
-        select.textContent = '';
-        providers.forEach(provider => {
-          const option = document.createElement('option');
-          option.value = provider.id;
-          option.textContent = provider.label;
-          select.append(option);
-        });
-      }
-      const saved = localStorage.getItem(SEARCH_PROVIDER_KEY);
-      if (saved && [...select.options].some(option => option.value === saved)) select.value = saved;
-      const sync = () => {
-        const provider = providers.find(item => item.id === select.value) || {};
-        const hint = byId('searchProviderHint');
-        if (hint) hint.textContent = provider.needsKey === false ? '这个服务不用 Key，填好接口地址就能用。' : (provider.keyHint || '选哪家就用哪家的 Key');
-        if (byId('searchUrl') && provider.needsUrl) byId('searchUrl').placeholder = '这个服务必须填接口地址';
-        try { localStorage.setItem(SEARCH_PROVIDER_KEY, select.value); } catch (_) {}
-      };
-      select.addEventListener('change', sync);
-      sync();
-    }
   } catch (_) {}
 }
 function tuneMobileHints() {
@@ -1735,251 +1683,6 @@ byId('deckDeleteConfirm').onclick = confirmDeckDelete;
 byId('deckDeleteCancel').onclick = closeDeckDelete;
 syncDeckDeleteButton();
 
-/* ===== 调研内容字数上限（单条 / 总计，保存在本机浏览器，刷新后仍在） ===== */
-const LIMITS_KEY = 'ankiCardMaker.referenceLimits';
-const LIMIT_DEFAULTS = { single: 5000, total: 20000 };
-const LIMIT_BOUNDS = { single: [500, 20000], total: [500, 60000] };
-function clampLimit(kind, value) {
-  const [min, max] = LIMIT_BOUNDS[kind];
-  const num = Math.floor(Number(value));
-  if (!Number.isFinite(num) || num <= 0) return LIMIT_DEFAULTS[kind];
-  return Math.min(Math.max(num, min), max);
-}
-function limits() {
-  let saved = {};
-  try { saved = JSON.parse(localStorage.getItem(LIMITS_KEY) || '{}') || {}; } catch (_) { saved = {}; }
-  return {
-    single: clampLimit('single', saved.single === undefined ? LIMIT_DEFAULTS.single : saved.single),
-    total: clampLimit('total', saved.total === undefined ? LIMIT_DEFAULTS.total : saved.total)
-  };
-}
-function syncLimitInputs() {
-  const now = limits();
-  if (byId('limitSingle')) byId('limitSingle').value = now.single;
-  if (byId('limitTotal')) byId('limitTotal').value = now.total;
-}
-function saveLimits() {
-  const now = {
-    single: clampLimit('single', byId('limitSingle') ? byId('limitSingle').value : LIMIT_DEFAULTS.single),
-    total: clampLimit('total', byId('limitTotal') ? byId('limitTotal').value : LIMIT_DEFAULTS.total)
-  };
-  try { localStorage.setItem(LIMITS_KEY, JSON.stringify(now)); } catch (_) { /* 隐私模式下写不进去就算了，本次会话仍生效 */ }
-  syncLimitInputs();
-  updateReferenceInfo();
-  setStatus(`字数上限已保存：单条 ${now.single} 字，总计 ${now.total} 字。`);
-}
-function resetLimits() {
-  try { localStorage.removeItem(LIMITS_KEY); } catch (_) {}
-  syncLimitInputs();
-  updateReferenceInfo();
-  setStatus(`字数上限已恢复默认：单条 ${LIMIT_DEFAULTS.single} 字，总计 ${LIMIT_DEFAULTS.total} 字。`);
-}
-/* ===== 联网检索补充资料（Tavily，Key 只在服务端） ===== */
-function updateReferenceInfo() {
-  const info = byId('referenceInfo');
-  if (!info) return;
-  const total = limits().total;
-  const length = byId('reference').value.trim().length;
-  info.textContent = !length ? '' : (length > total
-    ? `调研内容 ${length} 字 · 超出 ${total} 字上限，超出部分不会生效`
-    : `调研内容 ${length} 字（上限 ${total} 字，越长每次生成越贵）`);
-}
-function makeAddButton(label, text) {
-  const button = document.createElement('button');
-  button.className = 'secondary';
-  button.textContent = '加入调研';
-  button.onclick = () => {
-    const area = byId('reference');
-    const card = button.parentElement;
-    const snipEl = card && card.querySelector ? card.querySelector('.snip') : null;
-    const full = String((snipEl && snipEl.textContent) || text || '').trim();
-    if (!full) return setStatus('这条结果没有可用的内容。', 'error');
-    const limit = limits().single;
-    const addition = full.slice(0, limit);
-    area.value = area.value.trim() ? `${area.value.trim()}\n\n${addition}` : addition;
-    updateReferenceInfo();
-    setStatus(`已加入考情调研：${label}（${addition.length} 字${full.length > addition.length ? `，已按 ${limit} 字上限截断` : ''}）`);
-  };
-  return button;
-}
-/* 取「同一条结果正文里」当前划选的文字：不在这个卡片内的选区一律不算，避免误加入别处的文字 */
-function selectedTextIn(element) {
-  try {
-    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null;
-    if (!selection || selection.isCollapsed || !selection.rangeCount) return '';
-    const range = selection.getRangeAt(0);
-    const node = range && range.commonAncestorContainer;
-    const host = node && node.nodeType === 1 ? node : (node && node.parentElement ? node.parentElement : null);
-    if (element.contains && host && !element.contains(host)) return '';
-    return String(selection.toString() || '').trim();
-  } catch (_) { return ''; }
-}
-/* 「加入选中」：只把划选的那一段追加进调研，用来精挑细选、避开夸夸其谈的废话 */
-function addSelectionToReference(snip) {
-  const area = byId('reference');
-  const picked = selectedTextIn(snip);
-  if (!picked) return setStatus('先在这条结果的正文里用鼠标划选一段文字，再点「加入选中」。', 'error');
-  const limit = limits().single;
-  const addition = picked.slice(0, limit);
-  area.value = area.value.trim() ? `${area.value.trim()}\n\n${addition}` : addition;
-  updateReferenceInfo();
-  setStatus(`已加入选取片段（${addition.length} 字）${picked.length > addition.length ? `，已按 ${limit} 字上限截断` : ''}`);
-}
-function bindSelectionButton(card, snip) {
-  if (!card.querySelector || card.querySelector('.addSelection')) return;
-  const addButton = card.querySelector('button.secondary:not(.snipFetch)');
-  if (!addButton) return;
-  const button = document.createElement('button');
-  button.className = 'secondary addSelection';
-  button.textContent = '加入选中';
-  button.title = '先在正文里用鼠标划选一段文字，再点这里：只把选中的部分加入调研';
-  button.onclick = () => addSelectionToReference(snip);
-  addButton.after(button);
-}
-function renderSearchResults(data) {
-  const box = byId('searchResults');
-  box.innerHTML = '';
-  const answer = String(data.answer || '').trim();
-  if (!answer && !(data.results || []).length) {
-    const note = document.createElement('div');
-    note.className = 'muted';
-    note.textContent = '没有找到结果，换个关键词试试。';
-    box.append(note);
-    return;
-  }
-  if (answer) {
-    const card = document.createElement('div');
-    card.className = 'searchItem';
-    const head = document.createElement('div');
-    head.innerHTML = '<b>检索摘要</b>（AI 汇总，仅供参考）';
-    const text = document.createElement('div');
-    text.className = 'snip';
-    text.textContent = answer;
-    card.append(head, text, makeAddButton('检索摘要', answer));
-    box.append(card);
-  }
-  (data.results || []).forEach(item => {
-    const card = document.createElement('div');
-    card.className = 'searchItem';
-    const link = document.createElement('a');
-    link.href = item.url || '#';
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    link.textContent = item.title || item.url || '(无标题)';
-    const snip = document.createElement('div');
-    snip.className = 'snip';
-    snip.textContent = item.content || '（无摘要）';
-    card.append(link, snip, makeAddButton(item.title || item.url || '网页', `【${item.title || ''}】${item.url || ''}\n${item.content || ''}`));
-    box.append(card);
-  });
-}
-/* ===== 自动调研：先搜教材目录锁定位置，再搜该知识点的考情 ===== */
-function renderResearch(data) {
-  const box = byId('searchResults');
-  box.innerHTML = '';
-  const head = document.createElement('div');
-  head.className = 'searchItem';
-  const title = document.createElement('div');
-  title.innerHTML = '<b>教材定位（先搜目录锁定，再搜考情）</b>';
-  const info = document.createElement('div');
-  info.className = 'snip';
-  const keypoints = (data.identify && data.identify.keypoints) || [];
-  const lines = [
-    `位置：${data.position || '（未能锁定，建议改用手动检索）'}`,
-    `核心知识点：${data.topic || '—'}`,
-    keypoints.length ? `图片要点：${keypoints.join('；')}` : '',
-    `目录检索词：${data.catalogQuery || '—'}`,
-    `考情检索词：${(data.examQueries || []).join(' / ') || '—'}`
-  ].filter(Boolean);
-  info.textContent = lines.join('\n');
-  head.append(title, info, makeAddButton('教材定位', lines.join('\n')));
-  box.append(head);
-
-  // 目录/章节检索结果：之前只用它锁定位置、没有展示，但它其实最贴近这一节
-  const catalog = data.catalog || [];
-  if (catalog.length) {
-    box.append(sectionTitle(`目录/章节检索结果（最贴近这一节，共 ${catalog.length} 条）`));
-    catalog.forEach(item => appendResultCard(box, item));
-  }
-
-  (data.exams || []).forEach(exam => {
-    if (exam.answer) {
-      const card = document.createElement('div');
-      card.className = 'searchItem';
-      const label = document.createElement('div');
-      label.innerHTML = '<b>考情摘要</b>';
-      const query = document.createElement('div');
-      query.className = 'muted';
-      query.textContent = `检索词：${exam.query}`;
-      const text = document.createElement('div');
-      text.className = 'snip';
-      text.textContent = exam.answer;
-      card.append(label, query, text, makeAddButton('考情摘要', exam.answer));
-      box.append(card);
-    }
-    if ((exam.results || []).length) box.append(sectionTitle(`考情检索：${exam.query}（${exam.provider || '未知来源'}）`));
-    (exam.results || []).forEach(item => {
-      const card = document.createElement('div');
-      card.className = 'searchItem';
-      const link = document.createElement('a');
-      link.href = item.url || '#';
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      link.textContent = item.title || item.url || '(无标题)';
-      const snip = document.createElement('div');
-      snip.className = 'snip';
-      snip.textContent = item.content || '（无摘要）';
-      card.append(link, snip, makeAddButton(item.title || item.url || '网页', `【${item.title || ''}】${item.url || ''}\n${item.content || ''}`));
-      box.append(card);
-    });
-  });
-}
-async function autoResearch() {
-  if (state.readingFiles) return setStatus('文件正在解析，请稍候。', 'busy');
-  if (!state.images.length && !state.documents.length) return setStatus('请先添加教材图片，再自动调研。', 'error');
-  if (busy) return setStatus('正在处理中，请稍候。', 'busy');
-  const apiUrl = byId('apiUrl').value.trim(), apiKey = byId('apiKey').value.trim(), model = byId('model').value;
-  if (!model) return setStatus('请先选择模型。', 'error');
-  busy = true; syncActionButtons(); syncDeckDeleteButton();
-  try {
-    setStatus('自动调研中：读图 → 搜教材目录 → 锁定章节 → 搜考点（约需半分钟）……', 'busy');
-    const prepared = await Promise.all(state.images.map(ensureCompressed));
-    const data = await request(api('/api/research'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: apiUrl, key: apiKey || undefined, model, sourceText: sourceText(), images: prepared.map(item => item.data), searchProvider: searchProviderValue(), searchUrl: searchUrlValue() }) });
-    renderResearch(data);
-    byId('webBox').open = true;
-    const count = (data.exams || []).reduce((sum, exam) => sum + (exam.results || []).length, 0);
-    const dropped = (data.exams || []).reduce((sum, exam) => sum + (exam.dropped || 0), 0);
-    const provider = [...new Set((data.exams || []).map(exam => exam.provider).filter(Boolean))].join('、');
-    setStatus(`调研完成（考情来源：${provider || '未知'}）：已锁定「${data.position || data.topic || '未知位置'}」，取到 ${count} 条考情结果${dropped ? `（已过滤 ${dropped} 条无效片段）` : ''}。点「加入调研」带上需要的部分，再回上面生成卡片。`);
-  } catch (error) { setStatus(`自动调研失败：${error.message}`, 'error'); }
-  finally { busy = false; syncActionButtons(); syncDeckDeleteButton(); }
-}
-byId('autoResearch').onclick = autoResearch;
-async function searchWeb() {
-  const query = byId('searchQuery').value.trim();
-  if (!query) return setStatus('请输入检索关键词。', 'error');
-  if (busy) return setStatus('正在处理中，请稍候。', 'busy');
-  busy = true; syncActionButtons(); syncDeckDeleteButton();
-  try {
-    setStatus('正在联网检索……', 'busy');
-    const data = await request(api('/api/search'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ query, maxResults: 6, channel: byId('searchChannel') ? byId('searchChannel').value : undefined, provider: searchProviderValue(), searchUrl: searchUrlValue() }) });
-    renderSearchResults(data);
-    byId('webBox').open = true;
-    setStatus(`检索完成（${data.provider || '未知来源'}）：${(data.results || []).length} 条结果${data.dropped ? `（已过滤 ${data.dropped} 条无效片段）` : ''}。点「加入调研」把有用的部分带上，再回上面生成卡片。`);
-  } catch (error) { setStatus(`联网检索失败：${error.message}`, 'error'); }
-  finally { busy = false; syncActionButtons(); syncDeckDeleteButton(); }
-}
-byId('searchWeb').onclick = searchWeb;
-byId('searchQuery').onkeydown = event => { if (event.key === 'Enter') { event.preventDefault(); searchWeb(); } };
-byId('clearReference').onclick = () => { byId('reference').value = ''; updateReferenceInfo(); setStatus('已清空考情调研。'); };
-byId('reference').oninput = updateReferenceInfo;
-/* 字数上限控件：用 onchange（输入过程中不夹紧），改完立即存本机浏览器 */
-if (byId('limitSingle')) byId('limitSingle').onchange = saveLimits;
-if (byId('limitTotal')) byId('limitTotal').onchange = saveLimits;
-if (byId('resetLimits')) byId('resetLimits').onclick = resetLimits;
-syncLimitInputs();
-updateReferenceInfo();
-
 /* ===== 底部浮层反馈：顶部状态栏在长页面上看不到（body 的 overflow-x 会破坏 sticky） ===== */
 let toastTimer = null;
 function hideToast() {
@@ -2024,7 +1727,6 @@ function historyDetails(record) {
     counts.push(`共 ${record.total || 0} 张`);
     return [counts.join(' · '),
       record.model ? `模型 ${record.model}` : '',
-      record.referenceChars ? `调研内容 ${record.referenceChars} 字` : '',
       seconds].filter(Boolean);
   }
   if (record.kind === 'import') {
@@ -2160,89 +1862,6 @@ if (byId('historyClose')) byId('historyClose').onclick = closeHistory;
 if (byId('historyRefresh')) byId('historyRefresh').onclick = loadHistory;
 if (typeof document.addEventListener === 'function') {
   document.addEventListener('keydown', event => { if (event.key === 'Escape') { closeHistory(); closeImagePreview(); } });
-}
-
-/* ===== 检索结果增强：摘要可展开 + 按需抓全文（Jina Reader） ===== */
-function snipToggleLabel(snip) { return `展开全文（共 ${(snip.textContent || '').length} 字）`; }
-function bindSnipToggle(card, snip) {
-  let toggle = card.querySelector('.snipToggle');
-  if (!toggle) {
-    toggle = document.createElement('div');
-    toggle.className = 'snipToggle';
-    toggle.onclick = () => { toggle.textContent = snip.classList.toggle('expanded') ? '收起' : snipToggleLabel(snip); };
-    snip.after(toggle);
-  }
-  toggle.textContent = snip.classList.contains('expanded') ? '收起' : snipToggleLabel(snip);
-}
-async function fetchFullText(card, snip, url, button) {
-  if (busy) return setStatus('正在处理中，请稍候。', 'busy');
-  busy = true; syncActionButtons();
-  const label = button.textContent;
-  button.disabled = true;
-  button.textContent = '抓取中…';
-  try {
-    setStatus('正在抓取原文，通常几秒，慢的站可能要十几秒……', 'busy');
-    const data = await request(api('/api/fetch'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url, limit: 12000, jinaBase: jinaUrlValue() }) });
-    snip.textContent = data.content;
-    snip.classList.add('expanded');
-    bindSnipToggle(card, snip);
-    button.textContent = `已抓全文（${data.length} 字）`;
-    button.disabled = false;
-    setStatus(data.suspicious
-      ? `抓回 ${data.length} 字，但看起来是页面框架（正文多半是图片，常见于课件/试卷预览页）。建议直接点标题打开原链接确认。`
-      : `已抓取原文 ${data.length} 字，已展开。点「加入调研」仍按 ${limits().single} 字上限截断，可先在下方参考资料里删减。`,
-      data.suspicious ? 'warn' : 'ok');
-  } catch (error) {
-    button.textContent = label;
-    button.disabled = false;
-    setStatus(`抓全文失败：${error.message}`, 'error');
-  } finally { busy = false; syncActionButtons(); }
-}
-function enhanceResultSnips() {
-  const box = byId('searchResults');
-  if (!box) return;
-  box.querySelectorAll('.searchItem:not([data-enhanced])').forEach(card => {
-    card.dataset.enhanced = '1';
-    const snip = card.querySelector('.snip');
-    if (!snip) return;
-    if ((snip.textContent || '').length >= 120) bindSnipToggle(card, snip);
-    bindSelectionButton(card, snip);
-    const link = card.querySelector('a[href]');
-    const url = link ? link.getAttribute('href') : '';
-    if (!/^https?:\/\//i.test(url)) return;
-    const fetchButton = document.createElement('button');
-    fetchButton.className = 'secondary snipFetch';
-    fetchButton.textContent = '抓全文';
-    fetchButton.onclick = () => fetchFullText(card, snip, url, fetchButton);
-    const addButton = card.querySelector('button.secondary:not(.snipFetch)');
-    if (addButton) addButton.before(fetchButton); else card.append(fetchButton);
-  });
-}
-if (byId('searchResults') && typeof MutationObserver !== 'undefined') {
-  new MutationObserver(enhanceResultSnips).observe(byId('searchResults'), { childList: true });
-}
-
-/* ===== 调研结果的分组标题与结果卡片 ===== */
-function sectionTitle(text) {
-  const el = document.createElement('div');
-  el.className = 'sectionTitle';
-  el.textContent = text;
-  return el;
-}
-function appendResultCard(box, item) {
-  const card = document.createElement('div');
-  card.className = 'searchItem';
-  const link = document.createElement('a');
-  link.href = item.url || '#';
-  link.target = '_blank';
-  link.rel = 'noopener noreferrer';
-  link.textContent = item.title || item.url || '(无标题)';
-  const snip = document.createElement('div');
-  snip.className = 'snip';
-  snip.textContent = item.content || '（无摘要）';
-  card.append(link, snip, makeAddButton(item.title || item.url || '网页', `【${item.title || ''}】${item.url || ''}\n${item.content || ''}`));
-  box.append(card);
-  return card;
 }
 
 /* 图片预处理与压缩档位定义已上移到文件上方（顶层代码要用到 IMG_PRESETS，必须靠前定义） */

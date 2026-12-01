@@ -29,7 +29,7 @@ const COPY_FILES = [
   'theme.css',
   'theme.js','core.js', 'files.js', 'app.js', 'workflow.js', 'local-api.js', 'backup-zip.js', 'pack-import.js', 'offline-download.js', 'offline-sync-off.js', 'settings.js', 'cardflow.css', 'manifest.json'];
 const COPY_DIRS = ['vendor'];
-const SHARED_ORDER = ['render.js', 'parse.js', 'cards.js', 'prompt.js', 'generate.js', 'media-note.js', 'webfetch.js', 'search.js', 'research.js'];
+const SHARED_ORDER = ['render.js', 'parse.js', 'cards.js', 'prompt.js', 'generate.js', 'media-note.js'];
 /* 只拷进包、不往卡片页里塞的共享文件：pack-schema.js 挂的是 window.CardFlowPacks（独立的全局），
    只有学科选择页要用；它的 validate 会盖掉 CardFlowShared.validate（卡片格式校验），绝不能进卡片页。 */
 const EXTRA_SHARED = ['pack-schema.js'];
@@ -51,8 +51,7 @@ function promptData(subjects) {
       cardCount: subject.cardCount,
       cardMode: subject.cardMode,
       defaultTags: (subject.anki && subject.anki.defaultTags) || [],
-      defaultDeck: (subject.anki && subject.anki.defaultDeck) || '',
-      search: subject.search || null
+      defaultDeck: (subject.anki && subject.anki.defaultDeck) || ''
     };
   }
   return data;
@@ -71,7 +70,7 @@ ${source.replace(/^/gm, '  ')}
 `;
 }
 
-/** 离线页的补丁：把「服务器地址」换成「包内文件」、把远程 MathJax 换成包内副本、补上联网检索 Key 输入框。 */
+/** 离线页的补丁：把「服务器地址」换成「包内文件」、把远程 MathJax 换成包内副本。 */
 function patchForOffline(html, subjects) {
   let out = html;
   // 学科下拉与学科切换器："/chem/" → "index-chem.html"（下拉的 value 和内联 __SUBJECT__ 里的 href 都是这个写法）
@@ -79,12 +78,6 @@ function patchForOffline(html, subjects) {
   // 「返回学科包列表」：回到离线选择页（页而里有两处指向 /）
   out = out.replace('<a class="cfBack" href="/"', '<a class="cfBack" href="index.html"');
   out = out.replace('<a href="/">返回学科包列表</a>', '<a href="index.html">返回学科包列表</a>');
-  // 联网检索的 Key：电脑版读的是服务端 config.json；手机上没地方放，就在这里加一个只存本机的输入框
-  const anchor = '<div class="muted">也可以手动检索：</div>';
-  if (!out.includes(anchor)) throw new Error('public/index.html 里没找到「也可以手动检索」这一行，联网检索 Key 的输入框注入失败');
-  out = out.replace(anchor, '<div class="searchRow"><span class="muted">检索 Key</span>'
-    + '<input id="offlineSearchKey" type="password" placeholder="联网调研要用；只保存在本机" autocomplete="off" aria-label="检索服务 Key">'
-    + '<button id="offlineKeyHelp" class="secondary" style="min-width:auto">说明</button></div>' + anchor);
   // 新手教程 / 自检：挂在「接口设置」面板里（第一次打开 App 会自动弹一次）
   const apiAnchor = '<summary>接口设置（API 地址与 Key）</summary>';
   if (!out.includes(apiAnchor)) throw new Error('public/index.html 里没找到「接口设置」面板，新手教程按钮注入失败');
@@ -132,11 +125,6 @@ function hideDesktopOnly(html) {
   // 同步 AnkiWeb：卡片直接写进 AnkiDroid，同步由 AnkiDroid 自己完成；「导入后自动同步」同理
   out = out.replace('<button id="syncAnki" class="secondary">', '<button id="syncAnki" class="secondary" style="display:none">');
   out = out.replace('<label class="muted" style="display:flex;align-items:center;gap:6px;margin:8px 0 0">', '<label class="muted" style="display:none">');
-  // 联网调研：手机版两个通道都是 Tavily（知乎站内检索要服务端 SSE，手机走不了），
-  // 所以不能把「仅知乎站内」当成默认 —— 那是电脑版的选项，在手机上选了也不会按它走。
-  out = out.replace(
-    '<select id="searchChannel" title="检索范围"><option value="zhihu">仅知乎站内</option><option value="global">全网搜索（含教辅站）</option><option value="tavily">Tavily 全网</option></select>',
-    '<select id="searchChannel" title="检索范围"><option value="global">联网检索（默认）</option><option value="tavily">Tavily 全网</option><option value="zhihu">仅知乎站内（电脑版才有）</option></select>');
   return out;
 }
 
@@ -334,10 +322,9 @@ function guidePage(subjects) {
     '2) 在卡片页「接口设置」里填 AI 接口地址、Key、模型（只保存在这台手机，不会上传）。',
     '3) 拍照或选 PDF → 点「生成卡片」→ 检查 JSON/预览 → 点「导入 Anki」直接写入 AnkiDroid（不需要电脑）。',
     '4) 自动分层导入：在「配置与导入牌组」里打开后，AI 会给每张卡标 group，按层级建子牌组。',
-    '5) 联网调研（可选）：在「联网调研」里填一个检索服务的 API Key，然后点「自动调研」。',
     '',
     `内置学科：${names}。`,
-    '注：联网检索通过检索服务商完成（默认 Tavily，也可以用自己的 Key）；卡片样式用你 AnkiDroid 里已有的笔记类型。',
+    '注：卡片样式用你 AnkiDroid 里已有的笔记类型。',
     '导入失败时会自动改打包 .apkg 交给 AnkiDroid（点一次确认即可），并会在状态栏说明原因。'
   ].join('\n');
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">${THEME_BOOT}
@@ -364,7 +351,6 @@ function guidePage(subjects) {
     <li>卡片页「接口设置」里填 <b>AI 接口地址 / Key / 模型</b>（只保存在这台手机上）。</li>
     <li>拍照或选 PDF → 「生成卡片」→ 检查 → 点「导入 Anki」：卡片直接进 AnkiDroid，不需要电脑。</li>
     <li>「配置与导入牌组」里可以开<b>自动分层导入</b>：AI 给每张卡标 group，按层级建子牌组。</li>
-    <li>要用<b>联网调研</b>就在「联网调研」里填一个检索服务的 API Key，然后点「自动调研」。</li>
   </ol>
 </div>
 <h2>常见问题</h2>
