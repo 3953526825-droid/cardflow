@@ -47,23 +47,89 @@ test('app.js：不允许出现重名的顶层函数声明（上次重构就是�
   assert.deepEqual(duplicates, [], `同名函数声明会互相覆盖，必须改名或删掉死代码：${duplicates.join('、')}`);
   assert.ok(counts.has('preview'), 'preview 必须存在（本测试同时在防止正则匹配失效）');
 });
-const EXPORTED = ['byId', 'enhanceResultSnips', 'makeAddButton', 'renderSearchResults', 'renderResearch',
-  'bindSnipToggle', 'snipToggleLabel', 'setStatus', 'showToast', 'state', 'sectionTitle', 'appendResultCard',
-  'preview', 'normalizeThenPreview', 'runPreview', 'formulaWarnings', 'textLine', 'initSubjectSwitch',
-  'saveConfig', 'restoreConfig', 'STORE', 'enabledCardTypes', 'autoGroupEnabled', 'groupRuleText', 'setGroupExample',
-  'extraRulesText', 'canGenerateWithoutMaterial', 'groupPreviewEnabled', 'syncGroupPreviewRow', 'moveImage', 'generate',
-  'bindSelectionButton', 'addSelectionToReference', 'selectedTextIn', 'generateBody',
-  'limits', 'saveLimits', 'resetLimits', 'syncLimitInputs', 'LIMITS_KEY', 'LIMIT_DEFAULTS',
-  'importCards', 'openHistory', 'closeHistory', 'loadHistory', 'renderHistory', 'historyDetails', 'historyKind',
-  'restoreHistoryItem', 'isSupplemented', 'supplementNote',
-  'cardIssue', 'cardSelected', 'selectedCount', 'retryOneCard', 'acceptRetry', 'cardText',
-  'syncAnki', 'autoSyncEnabled',
-  'addImages', 'redrawImages', 'prepareImagePreview', 'recompressAllImages', 'ensureCompressed', 'compressImage',
-  'imagePreset', 'imagePresetKey', 'syncImagePresetSelect', 'thumbChipText', 'thumbSrc', 'updateImageSummary',
-  'formatBytes', 'dataUrlBytes', 'openImagePreview', 'closeImagePreview', 'toggleImagePreviewZoom', 'IMG_PRESETS',
-  'exportFilename', 'downloadApkg', 'openExportGate', 'closeExportGate', 'exportGateTypes', 'jinaUrlValue', 'JINA_URL_KEY',
-  'refreshQr', 'copyQrLink', 'qrHost', 'qrUrl', 'qrTarget', 'getToken', 'setToken', 'submitToken', 'readTokenCookie', 'renderQrRemote', 'copyRemoteLink', 'subjectOptionForPage', 'optionPath', 'absoluteUrl',
-  'makeThumb', 'releaseCompressedData'];
+const EXPORTED = [
+  'byId',
+  'setStatus',
+  'showToast',
+  'state',
+  'preview',
+  'normalizeThenPreview',
+  'runPreview',
+  'formulaWarnings',
+  'textLine',
+  'initSubjectSwitch',
+  'saveConfig',
+  'restoreConfig',
+  'STORE',
+  'enabledCardTypes',
+  'autoGroupEnabled',
+  'groupRuleText',
+  'setGroupExample',
+  'extraRulesText',
+  'canGenerateWithoutMaterial',
+  'groupPreviewEnabled',
+  'syncGroupPreviewRow',
+  'moveImage',
+  'generate',
+  'generateBody',
+  'importCards',
+  'openHistory',
+  'closeHistory',
+  'loadHistory',
+  'renderHistory',
+  'historyDetails',
+  'historyKind',
+  'restoreHistoryItem',
+  'isSupplemented',
+  'supplementNote',
+  'cardIssue',
+  'cardSelected',
+  'selectedCount',
+  'retryOneCard',
+  'acceptRetry',
+  'cardText',
+  'syncAnki',
+  'autoSyncEnabled',
+  'addImages',
+  'redrawImages',
+  'prepareImagePreview',
+  'recompressAllImages',
+  'ensureCompressed',
+  'compressImage',
+  'imagePreset',
+  'imagePresetKey',
+  'syncImagePresetSelect',
+  'thumbChipText',
+  'thumbSrc',
+  'updateImageSummary',
+  'formatBytes',
+  'dataUrlBytes',
+  'openImagePreview',
+  'closeImagePreview',
+  'toggleImagePreviewZoom',
+  'IMG_PRESETS',
+  'exportFilename',
+  'downloadApkg',
+  'openExportGate',
+  'closeExportGate',
+  'exportGateTypes',
+  'refreshQr',
+  'copyQrLink',
+  'qrHost',
+  'qrUrl',
+  'qrTarget',
+  'getToken',
+  'setToken',
+  'submitToken',
+  'readTokenCookie',
+  'renderQrRemote',
+  'copyRemoteLink',
+  'subjectOptionForPage',
+  'optionPath',
+  'absoluteUrl',
+  'makeThumb',
+  'releaseCompressedData'
+];
 
 /** 服务器 src/server.js 的 computedValues() 里给每个学科注入的字段（这里逐字照抄两份）。 */
 const SUBJECT_SCRIPTS = {
@@ -274,159 +340,6 @@ for (const subjectId of ['demo', 'formula']) {
     assert.ok(localStorage.getItem(subject.storageKey), `配置应写在 ${subject.storageKey} 下`);
     const other = subjectId === 'demo' ? 'cardflow.formula.v1' : 'cardflow.demo.v1';
     assert.equal(localStorage.getItem(other), null, `不能写到另一个学科的键（${other}）上`);
-  });
-
-  test(title('makeAddButton：读取卡片内 .snip 的当前文本（抓全文后加入的是全文）'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    const snip = snipOf(card);
-
-    snip.textContent = '这是抓全文之后的新正文。';
-    addButtonOf(card).click();
-
-    assert.equal(app.byId('reference').value, '这是抓全文之后的新正文。');
-    assert.match(app.byId('status').textContent, /已加入考情调研/);
-  });
-
-  test(title('makeAddButton：追加到已有调研内容后面（空行分隔）'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    snipOf(card).textContent = '第二条内容';
-    addButtonOf(card).click();
-    snipOf(card).textContent = '第三条内容';
-    addButtonOf(card).click();
-    assert.equal(app.byId('reference').value, '第二条内容\n\n第三条内容');
-  });
-
-  test(title('makeAddButton：超过 5000 字按 5000 截断，并在状态提示里说明'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    snipOf(card).textContent = 'Y'.repeat(6000);
-    addButtonOf(card).click();
-    const value = app.byId('reference').value;
-    assert.equal(value.length, 5000);
-    assert.equal(value, 'Y'.repeat(5000));
-    assert.match(app.byId('status').textContent, /已按 5000 字上限截断/);
-  });
-
-  test(title('makeAddButton：正文为空时提示且不写入'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    snipOf(card).textContent = '   ';
-    addButtonOf(card).click();
-    assert.equal(app.byId('reference').value, '');
-    assert.match(app.byId('status').textContent, /没有可用的内容/);
-  });
-
-  test(title('字数上限：默认 5000/20000，改完存在本机浏览器、重新加载仍生效'), () => {
-    const { app, localStorage } = loadApp(subjectId);
-    assert.deepEqual({ ...app.limits() }, { single: 5000, total: 20000 }, '默认值必须和重构前一致');
-    assert.equal(String(app.byId('limitSingle').value), '5000', '加载时把当前上限回填进输入框');
-    assert.equal(String(app.byId('limitTotal').value), '20000');
-
-    app.byId('limitSingle').value = '8000';
-    app.byId('limitTotal').value = '36000';
-    app.saveLimits();
-    assert.deepEqual(JSON.parse(localStorage.getItem(app.LIMITS_KEY)), { single: 8000, total: 36000 });
-    assert.deepEqual({ ...app.limits() }, { single: 8000, total: 36000 });
-    assert.match(app.byId('status').textContent, /字数上限已保存/);
-
-    const again = loadApp(subjectId, { storage: { [app.LIMITS_KEY]: localStorage.getItem(app.LIMITS_KEY) } });
-    assert.deepEqual({ ...again.app.limits() }, { single: 8000, total: 36000 }, '刷新后仍是改过的值');
-    assert.equal(String(again.app.byId('limitTotal').value), '36000');
-  });
-
-  test(title('字数上限：越界夹回、非法输入回落默认、恢复默认清掉记录'), () => {
-    const { app, localStorage } = loadApp(subjectId);
-    app.byId('limitSingle').value = '10';
-    app.byId('limitTotal').value = '999999';
-    app.saveLimits();
-    assert.deepEqual({ ...app.limits() }, { single: 500, total: 60000 }, '下限 500、上限 60000');
-
-    app.byId('limitSingle').value = 'abc';
-    app.byId('limitTotal').value = '';
-    app.saveLimits();
-    assert.deepEqual({ ...app.limits() }, { single: 5000, total: 20000 }, '填不出数字就回落默认值');
-
-    app.resetLimits();
-    assert.equal(localStorage.getItem(app.LIMITS_KEY), null, '恢复默认 = 清掉本地记录');
-    assert.deepEqual({ ...app.limits() }, { single: 5000, total: 20000 });
-    assert.equal(String(app.byId('limitSingle').value), '5000');
-    assert.match(app.byId('status').textContent, /已恢复默认/);
-  });
-
-  test(title('加入调研：按自定义的单条上限截断，提示里报新上限'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    snipOf(card).textContent = 'Y'.repeat(9000);
-    app.byId('limitSingle').value = '8000';
-    app.saveLimits();
-    addButtonOf(card).click();
-    assert.equal(app.byId('reference').value.length, 8000);
-    assert.equal(app.byId('reference').value, 'Y'.repeat(8000));
-    assert.match(app.byId('status').textContent, /已按 8000 字上限截断/);
-
-    // 上限调小后，超出部分同样生效（每次点击都按当前设置算）
-    app.byId('clearReference').onclick();
-    app.byId('limitSingle').value = '2000';
-    app.saveLimits();
-    addButtonOf(card).click();
-    assert.equal(app.byId('reference').value.length, 2000);
-  });
-
-  test(title('加入选中：只把划选的那一段追加进调研（前后空白去掉）'), () => {
-    const { app } = loadApp(subjectId, { selection: selectionStub('  只保留这一小段考点就行  ') });
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    const button = selectionButtonOf(card);
-    assert.ok(button, '每条结果都要有「加入选中」按钮');
-    button.click();
-    assert.equal(app.byId('reference').value, '只保留这一小段考点就行');
-    assert.match(app.byId('status').textContent, /已加入选取片段/);
-
-    // 再点一次：空行分隔追加，不和「加入调研」的全文互相覆盖
-    button.click();
-    assert.equal(app.byId('reference').value, '只保留这一小段考点就行\n\n只保留这一小段考点就行');
-  });
-
-  test(title('加入选中：没划选时提示、不写入；选区在别处时也不算'), () => {
-    const empty = loadApp(subjectId, { selection: selectionStub('') });
-    empty.app.renderSearchResults(searchData());
-    empty.app.enhanceResultSnips();
-    const cardA = empty.app.byId('searchResults').querySelector('.searchItem');
-    selectionButtonOf(cardA).click();
-    assert.equal(empty.app.byId('reference').value, '');
-    assert.match(empty.app.byId('status').textContent, /先在这条结果的正文里用鼠标划选/);
-
-    // 选区落在别的地方（contains 为假）时不认，避免误把页面别处的文字加进调研
-    const outside = { contains: () => false };
-    const other = loadApp(subjectId, { selection: selectionStub('页面别处的文字', { nodeType: 1 }) });
-    assert.equal(other.app.selectedTextIn(outside), '');
-    const inside = { contains: () => true };
-    assert.equal(other.app.selectedTextIn(inside), '页面别处的文字');
-  });
-
-  test(title('加入选中：按当前的单条上限截断'), () => {
-    const { app } = loadApp(subjectId, { selection: selectionStub('Z'.repeat(9000)) });
-    app.renderSearchResults(searchData());
-    app.enhanceResultSnips();
-    const card = app.byId('searchResults').querySelector('.searchItem');
-    app.byId('limitSingle').value = '3000';
-    app.saveLimits();
-    selectionButtonOf(card).click();
-    assert.equal(app.byId('reference').value.length, 3000);
-    assert.match(app.byId('status').textContent, /已按 3000 字上限截断/);
   });
 
   test(title('历史记录：图标按钮展开全屏页，拉到记录就渲染，关闭后收起'), async () => {
@@ -1104,44 +1017,6 @@ for (const subjectId of ['demo', 'formula']) {
     assert.equal(second.localStorage.getItem(SUBJECT_SCRIPTS[otherId].tokenKey), null, '那边 localStorage 里本来什么都没有');
   });
 
-  test(title('生成请求体：把「总计上限」作为 maxReference 发给服务端'), () => {
-    const { app } = loadApp(subjectId);
-    const images = ['data:image/png;base64,AAAA'];
-    assert.equal(app.generateBody(images).maxReference, 20000, '默认跟服务端一致');
-    assert.equal(app.generateBody(images).reference, '');
-
-    app.byId('limitTotal').value = '36000';
-    app.saveLimits();
-    assert.equal(app.generateBody(images).maxReference, 36000, '改过的上限要带上');
-
-    app.byId('reference').value = '细胞膜是高频考点';
-    const body = app.generateBody(images);
-    assert.equal(body.reference, '细胞膜是高频考点');
-    assert.equal(body.images.length, 1);
-  });
-
-  test(title('renderResearch：分组标题与结果卡片可用，且自动增强出抓全文按钮'), () => {
-    const { app } = loadApp(subjectId);
-    app.renderResearch({
-      identify: { topic: '细胞膜', keypoints: ['结构', '功能'] },
-      position: '必修1 第3章 第1节',
-      catalogQuery: '通用制卡 细胞膜 章节内容',
-      examQueries: ['细胞膜 讲义', '细胞膜 高考 易错点'],
-      catalog: [{ title: '目录结果', url: 'https://example.com/c', content: LONG }],
-      exams: [
-        { query: '细胞膜 高考 易错点', provider: '知乎站内搜索', results: [{ title: '考情结果', url: 'https://example.com/e', content: LONG }], dropped: 2 }
-      ]
-    });
-    app.enhanceResultSnips();
-    const box = app.byId('searchResults');
-    const titles = box.querySelectorAll('.sectionTitle').map(el => el.textContent);
-    assert.equal(titles.length, 2);
-    assert.match(titles[0], /目录\/章节检索结果/);
-    assert.match(titles[1], /考情检索：细胞膜 高考 易错点（知乎站内搜索）/);
-    assert.equal(box.querySelectorAll('.searchItem').length, 3, '定位卡片 + 目录结果 + 考情结果');
-    assert.ok(fetchButtonOf(box.querySelectorAll('.searchItem')[1]), '目录结果卡也应能抓全文');
-  });
-
   test(title('下载 .apkg：把勾选的卡片发到 /api/apkg（带分层设置），文件名以 .apkg 结尾'), async () => {
     const env = exportEnv(subjectId);
     env.context.fetch = async (url, init = {}) => {
@@ -1301,23 +1176,6 @@ for (const subjectId of ['demo', 'formula']) {
     assert.match(app.byId('status').textContent, /一张都没勾选/);
   });
 
-  test(title('Jina 中转地址：填一次记在本机，重新打开自动回填；清空则删掉记录'), () => {
-    const first = loadApp(subjectId);
-    first.app.byId('jinaUrl').value = 'https://example.com/jina/';
-    first.app.byId('jinaUrl').onchange();
-    assert.equal(first.localStorage.getItem(first.app.JINA_URL_KEY), 'https://example.com/jina/', '填了就存本机');
-    assert.equal(first.app.jinaUrlValue(), 'https://example.com/jina/');
-    // 清掉输入框内容后仍能用本机记录（只是输入框为空，不代表取消设置）
-    first.app.byId('jinaUrl').value = '   ';
-    assert.equal(first.app.jinaUrlValue(), 'https://example.com/jina/', '空输入框回落到本机记录');
-
-    const second = loadApp(subjectId, { storage: { 'cardflow.jinaUrl': 'https://example.com/jina/' } });
-    assert.equal(second.app.byId('jinaUrl').value, 'https://example.com/jina/', '重新打开自动回填');
-    second.app.byId('jinaUrl').value = '';
-    second.app.byId('jinaUrl').onchange();
-    assert.equal(second.localStorage.getItem('cardflow.jinaUrl'), null, '清空输入框就删掉记录');
-  });
-
   test(title('历史记录：音频卡/遮挡卡也要数出来（以前显示「普通卡 0 · 填空卡 0 · 共 5 张」）'), () => {
     const { app } = loadApp(subjectId);
     const lines = app.historyDetails({ kind: 'generate', basic: 0, cloze: 0, occlusion: 2, audio: 3, total: 5 });
@@ -1333,89 +1191,6 @@ for (const subjectId of ['demo', 'formula']) {
 }
 
 /* ===== 检索结果增强（与学科无关，跑一遍即可）===== */
-
-test('enhanceResultSnips：长摘要（>= 120 字）生成「展开全文（共 N 字）」，点击可展开/收起', () => {
-  const { app } = loadApp();
-  app.renderSearchResults(searchData());
-  app.enhanceResultSnips();
-
-  const box = app.byId('searchResults');
-  const card = box.querySelector('.searchItem');
-  const snip = snipOf(card);
-  const toggle = toggleOf(card);
-  assert.ok(toggle, '长摘要应生成展开开关');
-  assert.equal(toggle.textContent, `展开全文（共 ${LONG.length} 字）`);
-  assert.equal(snip.classList.contains('expanded'), false);
-
-  toggle.click();
-  assert.equal(snip.classList.contains('expanded'), true);
-  assert.equal(toggle.textContent, '收起');
-
-  toggle.click();
-  assert.equal(snip.classList.contains('expanded'), false);
-  assert.equal(toggle.textContent, `展开全文（共 ${LONG.length} 字）`);
-});
-
-test('enhanceResultSnips：短摘要（< 120 字）不生成展开开关', () => {
-  const { app } = loadApp();
-  app.renderSearchResults(searchData({ content: '很短的一条摘要。' }));
-  app.enhanceResultSnips();
-  const card = app.byId('searchResults').querySelector('.searchItem');
-  assert.equal(toggleOf(card), null);
-});
-
-test('enhanceResultSnips：http 链接生成「抓全文」按钮，并排在「加入调研」前面', () => {
-  const { app } = loadApp();
-  app.renderSearchResults(searchData());
-  app.enhanceResultSnips();
-  const card = app.byId('searchResults').querySelector('.searchItem');
-  const fetchButton = fetchButtonOf(card);
-  const addButton = addButtonOf(card);
-  assert.ok(fetchButton, '应生成抓全文按钮');
-  assert.ok(addButton, '应保留加入调研按钮');
-  const buttons = card.querySelectorAll('button');
-  assert.ok(buttons.indexOf(fetchButton) < buttons.indexOf(addButton), '抓全文应排在加入调研之前');
-});
-
-test('enhanceResultSnips：非 http 链接不生成「抓全文」按钮', () => {
-  const { app } = loadApp();
-  app.renderSearchResults(searchData({ url: '#' }));
-  app.enhanceResultSnips();
-  const card = app.byId('searchResults').querySelector('.searchItem');
-  assert.equal(fetchButtonOf(card), null);
-  assert.ok(addButtonOf(card), '加入调研按钮仍应在');
-});
-
-test('enhanceResultSnips：重复执行不重复插入（data-enhanced 生效）', () => {
-  const { app } = loadApp();
-  app.renderSearchResults(searchData());
-  app.enhanceResultSnips();
-  app.enhanceResultSnips();
-  app.enhanceResultSnips();
-  const box = app.byId('searchResults');
-  const card = box.querySelector('.searchItem');
-  assert.equal(card.dataset.enhanced, '1');
-  assert.equal(card.querySelectorAll('.snipToggle').length, 1);
-  assert.equal(card.querySelectorAll('button').filter(button => button.textContent === '抓全文').length, 1);
-  assert.equal(card.querySelectorAll('button').filter(button => button.textContent === '加入调研').length, 1);
-});
-
-test('enhanceResultSnips：多条结果各自处理', () => {
-  const { app } = loadApp();
-  app.renderSearchResults({
-    answer: '摘要内容'.repeat(30),
-    results: [
-      { title: 'A', url: 'https://example.com/a', content: LONG },
-      { title: 'B', url: 'https://example.com/b', content: '短' }
-    ]
-  });
-  app.enhanceResultSnips();
-  const cards = app.byId('searchResults').querySelectorAll('.searchItem');
-  assert.equal(cards.length, 3, '摘要 + 2 条结果');
-  assert.ok(toggleOf(cards[0]), '检索摘要也应可展开');
-  assert.ok(toggleOf(cards[1]));
-  assert.equal(toggleOf(cards[2]), null);
-});
 
 /* ===== 学科差异：预览分派与模式控件 ===== */
 

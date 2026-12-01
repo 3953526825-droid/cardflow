@@ -1865,3 +1865,23 @@ if (typeof document.addEventListener === 'function') {
 }
 
 /* 图片预处理与压缩档位定义已上移到文件上方（顶层代码要用到 IMG_PRESETS，必须靠前定义） */
+
+// 导出给测试与离线壳
+if (typeof globalThis !== 'undefined') {
+  globalThis.__app = {
+    byId, setStatus, showToast, state, preview, normalizeThenPreview,
+    runPreview, formulaWarnings, textLine, initSubjectSwitch, saveConfig, restoreConfig,
+    STORE, enabledCardTypes, autoGroupEnabled, groupRuleText, setGroupExample, extraRulesText,
+    canGenerateWithoutMaterial, groupPreviewEnabled, syncGroupPreviewRow, moveImage, generate, generateBody,
+    importCards, openHistory, closeHistory, loadHistory, renderHistory, historyDetails,
+    historyKind, restoreHistoryItem, isSupplemented, supplementNote, cardIssue, cardSelected,
+    selectedCount, retryOneCard, acceptRetry, cardText, syncAnki, autoSyncEnabled,
+    addImages, redrawImages, prepareImagePreview, recompressAllImages, ensureCompressed, compressImage,
+    imagePreset, imagePresetKey, syncImagePresetSelect, thumbChipText, thumbSrc, updateImageSummary,
+    formatBytes, dataUrlBytes, openImagePreview, closeImagePreview, toggleImagePreviewZoom, IMG_PRESETS,
+    exportFilename, downloadApkg, openExportGate, closeExportGate, exportGateTypes, refreshQr,
+    copyQrLink, qrHost, qrUrl, qrTarget, getToken, setToken,
+    submitToken, readTokenCookie, renderQrRemote, copyRemoteLink, subjectOptionForPage, optionPath,
+    absoluteUrl, makeThumb, releaseCompressedData,
+  };
+}

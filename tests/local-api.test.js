@@ -112,7 +112,7 @@ test('离线版：口令门直接放行（本机不需要访问口令）', () =>
 test('离线版 /api/config：不假装有服务端 Key，TTS 能力如实报告', async () => {
   const { call } = loadOfflineApi();
   const data = await (await call('/api/config')).json();
-  assert.deepEqual(data, { apiUrl: '', model: '', hasKey: false, hasSearch: false, hasZhihu: false, tts: true });
+  assert.deepEqual(data, { apiUrl: '', model: '', hasKey: false, tts: true });
   const noBridge = loadOfflineApi({ bridge: false });
   assert.equal((await (await noBridge.call('/api/config')).json()).tts, false);
 });
@@ -290,27 +290,6 @@ test('离线版 /api/card/retry：只重写一张，方向与温度跟服务端�
   assert.equal(local.seen.httpRequest.length, 0);
 });
 
-test('离线版 /api/fetch：走原生桥取 Jina Reader，清洗与服务端同一套', async () => {
-  const raw = 'Title: 某页面\nURL Source: https://example.com/a\n\n![图](https://x/y.png)\n请看[这篇](https://example.com/b)原文\n\n\n\n第二段\n页码 1\n页码 2\n登录\n';
-  const { call, seen } = loadOfflineApi({ ai: request => {
-    assert.equal(request.method, 'GET');
-    assert.equal(request.url, 'https://r.jina.ai/https://example.com/a');
-    return { status: 200, body: raw };
-  } });
-  const data = await (await call('/api/fetch', { method: 'POST', body: JSON.stringify({ url: 'https://example.com/a' }) })).json();
-  assert.equal(seen.httpRequest.length, 1);
-  assert.ok(!data.content.includes('Markdown Content'), '前缀行要去掉');
-  assert.ok(!data.content.includes('!['), '图片要去掉');
-  assert.ok(data.content.includes('请看这篇原文'), '外链只留文字');
-  assert.ok(!/\n{3,}/.test(data.content), '多余空行要压缩');
-  assert.equal(data.suspicious, true, '页码/登录这类框架噪音命中 3 次以上要标记可疑');
-  // 限额：最多 40000、最少 500
-  const long = loadOfflineApi({ ai: () => ({ status: 200, body: 'x'.repeat(50000) }) });
-  const clipped = await (await long.call('/api/fetch', { method: 'POST', body: JSON.stringify({ url: 'https://example.com/a', limit: 999999 }) })).json();
-  assert.equal(clipped.content.length, 40000);
-  assert.equal(await (await long.call('/api/fetch', { method: 'POST', body: JSON.stringify({ url: 'bad' }) })).json().then(body => body.error), '无效的链接。');
-});
-
 test('离线版 /api/backup：备份包与电脑版同一套结构（电脑能读）', async () => {
   const { unzipSync } = require('../src/zip.js');
   const { call } = loadOfflineApi({ id: 'demo', storage: { 'cardflow.settings': JSON.stringify({ rules: [], batchSize: 3 }) } });
@@ -381,79 +360,6 @@ test('离线版 /api/diagnose：报告里有环境与 AnkiDroid 状态，但不�
   assert.equal(report.anki.canWrite, false);
   assert.equal(report.anki.reason, '缺少权限');
   assert.match(report.log, /状态提示/);
-});
-
-test('离线版 /api/search：走原生桥直连 Tavily，清洗/排序与电脑版同一套', async () => {
-  const tavily = request => {
-    assert.equal(request.method, 'POST');
-    assert.match(request.headers.authorization, /^Bearer tvly-test$/);
-    return { status: 200, body: JSON.stringify({ results: [
-      { url: 'https://www.zhihu.com/question/1', title: '知乎回答', content: '这是一段足够长的正文内容，用来说明检索结果的清洗与排序是否按预期工作，汉字数量够多。' },
-      { url: 'https://unknown-blog.example.net/x', title: '普通站', content: '另一段同样足够长的正文内容，用来验证非偏好站点不会被打上星号标记，汉字数量也够。' }
-    ] }) };
-  };
-  const withKey = { storage: { 'cardflow.offline.searchKey': JSON.stringify('tvly-test') } };
-  const { call, seen } = loadOfflineApi({ id: 'demo', ai: tavily, ...withKey });
-  const data = await (await call('/api/search', { method: 'POST', body: JSON.stringify({ query: '原电池 考点', maxResults: 6, channel: 'tavily' }) })).json();
-  assert.equal(seen.httpRequest.length, 1);
-  const sent = JSON.parse(seen.httpRequest[0].body);
-  assert.equal(sent.search_depth, 'advanced');
-  assert.equal(sent.max_results, 6);
-  assert.equal(sent.include_answer, undefined, '不取 Tavily 的英文摘要');
-  assert.equal(sent.include_domains, undefined, '全网通道不限定域名');
-  assert.equal(data.provider, 'Tavily 全网');
-  assert.equal(data.results.length, 2);
-  assert.match(data.results[0].title, /^★ zhihu\.com · 知乎回答$/, '偏好站点排前面并加星号');
-
-  // 知乎站内通道：用 include_domains 限定
-  const zhihu = loadOfflineApi({ id: 'demo', ai: tavily, ...withKey });
-  const zhihuData = await (await zhihu.call('/api/search', { method: 'POST', body: JSON.stringify({ query: '原电池', channel: 'zhihu' }) })).json();
-  assert.deepEqual(JSON.parse(zhihu.seen.httpRequest[0].body).include_domains, ['zhihu.com']);
-  assert.equal(zhihuData.provider, 'Tavily（知乎站内）');
-
-  // 没填 Key：本地就拦下，不发请求
-  const noKey = loadOfflineApi({ id: 'demo' });
-  const blocked = await (await noKey.call('/api/search', { method: 'POST', body: JSON.stringify({ query: 'x' }) })).json();
-  assert.match(blocked.error, /未配置联网检索 Key/);
-  assert.equal(noKey.seen.httpRequest.length, 0);
-});
-
-test('离线版 /api/research：四步调研（读图定主题 → 搜目录 → 定章节 → 搜考情）', async () => {
-  const seenQueries = [];
-  const responder = request => {
-    if (request.url.includes('/chat/completions')) {
-      const prompt = JSON.parse(request.body).messages[0].content[0].text;
-      // 注意：化学的「定位」提示词里也出现了「知识主题」四个字，所以按定位步骤特有的字样来分
-      const content = /锁定|章节位置/.test(prompt)
-        ? { position: '必修第一册 第二章 第一节 原电池', topic: '原电池', examQueries: ['原电池 电极反应式 高考', '原电池 高频考点 易错点'] }
-        : { topic: '原电池的工作原理', keypoints: ['电极反应', '电子流向'] };
-      assert.equal(JSON.parse(request.body).temperature, 0.1, '定位两步都用 0.1 温度');
-      return { status: 200, body: JSON.stringify({ choices: [{ message: { content: JSON.stringify(content) } }] }) };
-    }
-    const body = JSON.parse(request.body);
-    seenQueries.push({ query: body.query, domains: body.include_domains });
-    return { status: 200, body: JSON.stringify({ results: [
-      { url: 'https://www.zhihu.com/question/9', title: '知乎：原电池', content: '这是一段足够长的正文内容，用来说明调研结果能正常带回并参与提示词拼装，汉字数量足够多，不会被清洗规则丢掉。' }
-    ] }) };
-  };
-  const { call, seen } = loadOfflineApi({ id: 'demo', ai: responder, storage: { 'cardflow.offline.searchKey': JSON.stringify('tvly-test') } });
-  const data = await (await call('/api/research', { method: 'POST', body: JSON.stringify({ url: 'https://api.example.com/v1', key: 'k', model: 'm', images: ['data:image/png;base64,AA'] }) })).json();
-  assert.equal(data.identify.topic, '原电池的工作原理');
-  assert.deepEqual(data.identify.keypoints, ['电极反应', '电子流向']);
-  assert.equal(data.position, '必修第一册 第二章 第一节 原电池');
-  assert.deepEqual(data.examQueries, ['原电池 电极反应式 高考', '原电池 高频考点 易错点']);
-  assert.equal(data.exams.length, 2);
-  assert.match(data.exams[0].provider, /Tavily/);
-  assert.ok(data.exams.every(exam => exam.results.length > 0), '每个检索词都要带回结果');
-  // 目录检索用的是「学科前缀 + 主题 + 章节内容」
-  assert.ok(seenQueries.some(item => item.query.includes('原电池的工作原理')), '目录检索要带上主题');
-  assert.equal(seenQueries.length, 5, '目录 1 次 + 两个检索词各两个通道');
-  assert.equal(seenQueries.filter(item => item.domains).length, 2, '两个检索词各有一条站内检索限定知乎');
-  assert.equal(seen.httpRequest.length, 7, '2 次 AI + 5 次检索');
-  // 没填 Key：提前报错
-  const noKey = loadOfflineApi({ id: 'demo', ai: responder });
-  const blocked = await (await noKey.call('/api/research', { method: 'POST', body: JSON.stringify({ url: 'https://api.example.com/v1', key: 'k', model: 'm', images: ['data:image/png;base64,AA'] }) })).json();
-  assert.match(blocked.error, /未配置联网检索 Key/);
 });
 
 test('离线版 /api/seen：问题池记在本机，导入/导出后能跨批次去重', async () => {

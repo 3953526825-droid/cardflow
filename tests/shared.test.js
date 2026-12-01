@@ -12,11 +12,26 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const ROOT = path.resolve(__dirname, '..');
+/* 隔离本机导入的学科包：本文件只断言「框架自带基准学科 + 已知测试包」，不依赖本机 packs/ 里有哪些包。
+   另外造一个固定的测试包，用来验证「默认把学科包一起打进 APK」。 */
+process.env.ANKI_PACKS_DIR = path.join(ROOT, 'tests', '.tmp', 'shared-test-packs');
+fs.mkdirSync(process.env.ANKI_PACKS_DIR, { recursive: true });
+fs.writeFileSync(path.join(process.env.ANKI_PACKS_DIR, 'test-east.json'), JSON.stringify({
+  schemaVersion: 1, id: 'test-east', exam: '高考', subject: '测试', name: '测试包',
+  cardCount: { min: 5, max: 10 },
+  search: { subjectPrefix: '测试', catalogSuffix: '章节', preferredDomains: [] },
+  prompts: {
+    generate: '生成测试用提示词，数量 {{$min}} 到 {{$max}}，额外规则 {{$extra}}。',
+    reference: '仅依据调研证据：{{$reference}}，不得编造。',
+    identify: '根据图片判断知识主题，只输出 JSON。',
+    locate: '依据 {{$topic}}、{{$keypoints}}、{{$evidence}} 定位章节。'
+  }
+}));
 const shared = require('../src/shared');
 const server = require('../src/server.js');
 
 /** 离线页的引入顺序（见 scripts/build-shell.js 的 SHARED_ORDER） */
-const SHARED_ORDER = ['render.js', 'parse.js', 'cards.js', 'prompt.js', 'generate.js', 'media-note.js', 'webfetch.js', 'search.js', 'research.js'];
+const SHARED_ORDER = ['render.js', 'parse.js', 'cards.js', 'prompt.js', 'generate.js', 'media-note.js'];
 
 /** 在一个「没有 module、没有 require」的沙箱里按顺序执行 shared 文件，模拟安卓壳的离线页 */
 function loadInBrowser() {
@@ -33,10 +48,8 @@ const EXPORTS = [
   'renderTemplate', 'parseSections',
   'extractFirstJson', 'extractBalanced', 'salvageCards', 'normalizeCards', 'parseGeneratedJson',
   'cardIssue', 'validate', 'countCardTypes', 'cardTitles', 'escapeExportField', 'exportFields', 'exportText', 'deckForCard',
-  'referenceLimit', 'buildPrompt',
+  'buildPrompt',
   'generateMessages', 'chatRequest', 'parseGenerated', 'retryPrompt', 'parseRetry',
-  'cleanFetchedText', 'frameNoiseCount', 'fetchLimit',
-  'rankByDomains', 'cleanSearchResults', 'tavilySearch', 'aiChat', 'webSearch', 'searchOnce', 'runResearch'
 ];
 
 test('服务端用的是 shared 里的同一份实现（不是各自一份拷贝）', () => {
@@ -100,14 +113,6 @@ test('离线页与 Node 结果一致：请求体（地址、温度、消息形�
   assert.equal(JSON.parse(mine.init.body).messages[0].content.at(-1).type, 'image_url');
 });
 
-test('调研内容注入上限：默认 20000，非法值回落默认，硬上限 60000', () => {
-  assert.equal(shared.referenceLimit(undefined), 20000);
-  assert.equal(shared.referenceLimit(0), 20000);
-  assert.equal(shared.referenceLimit('abc'), 20000);
-  assert.equal(shared.referenceLimit(120), 500, '低于下限按 500 算');
-  assert.equal(shared.referenceLimit(999999), 60000, '高于上限按 60000 算');
-});
-
 test('离线页判卡片格式时报的错与服务端一致（遮挡框越界、填空卡只用 c1）', () => {
   const win = loadInBrowser();
   const cases = [
@@ -123,47 +128,24 @@ test('离线页判卡片格式时报的错与服务端一致（遮挡框越界�
   assert.match(shared.cardIssue(cases[1]), /只能使用 c1/);
 });
 
-test('离线页里 Tavily 检索的行为与电脑版一致（请求体、清洗、偏好站点排序）', async () => {
-  const win = loadInBrowser();
-  const calls = [];
-  const transport = async request => {
-    calls.push(request);
-    return { status: 200, body: JSON.stringify({ results: [
-      { url: 'https://www.zhihu.com/question/1', title: '知乎', content: '这是一段足够长的正文内容，用来验证清洗与排序，汉字数量足够多，不会被清洗规则当成短内容丢掉。' },
-      { url: 'https://x.example.net/a', title: '普通', content: '另一段足够长的正文内容，用来验证非偏好站点排序靠后，汉字数量同样足够多，不会被丢掉。' }
-    ] }) };
-  };
-  const found = await win.CardFlowShared.tavilySearch(transport, 'tvly-k', '原电池 考点', 4, { domains: ['zhihu.com'] });
-  const sent = JSON.parse(calls[0].body);
-  assert.equal(calls[0].url, 'https://api.tavily.com/search');
-  assert.equal(calls[0].headers.authorization, 'Bearer tvly-k');
-  assert.equal(calls[0].timeout, 45000);
-  assert.deepEqual(sent, { query: '原电池 考点', max_results: 4, search_depth: 'advanced' });
-  assert.equal(found.provider, 'Tavily', '底层返回服务商名，通道标签（全网 / 站内）由上层 webSearch 加');
-  assert.match(found.results[0].title, /^★ zhihu\.com/);
-  // 站内检索时才限定域名（手机版用 Tavily 模拟知乎站内）
-  await win.CardFlowShared.webSearch({ transport, subject: { search: { preferredDomains: [] } }, key: 'k', query: 'q', maxResults: 2, options: { channel: 'zhihu' } });
-  assert.deepEqual(JSON.parse(calls[1].body).include_domains, ['zhihu.com']);
-  assert.equal((await win.CardFlowShared.webSearch({ transport, subject: { search: { preferredDomains: [] } }, key: 'k', query: 'q', maxResults: 2, options: {} })).provider, 'Tavily 全网');
-});
-
 test('build-shell 生成的离线页：资源齐全、没有残留占位符、脚本按顺序注入', () => {
   const { buildShell } = require('../scripts/build-shell.js');
   const os = require('node:os');
   const out = fs.mkdtempSync(path.join(os.tmpdir(), 'cardflow-shell-'));
   try {
     const result = buildShell({ out });
-    assert.deepEqual(result.subjects, ['demo']);
-    // 默认把本机已装的学科包也一起打进 APK（自己的包自己用）；--builtin-only 只打自带的两个
+    // 默认把学科包（本机的生物 / 化学等）一起打进 APK；这里用固定的测试包断言，不依赖本机 packs/
+    assert.deepEqual(result.subjects, ['demo', 'test-east']);
+    // --builtin-only 只打框架自带的中性基准学科
     const builtin = buildShell({ out: path.join(out, 'builtin'), builtinOnly: true });
     assert.deepEqual(builtin.subjects, ['demo']);
-    for (const file of ['index.html', 'index-demo.html', 'guide.html', 'base-page.html', 'subject-base.json', 'pages.json', 'prompt-data.js', 'postprocess.js', 'local-api.js', 'backup-zip.js', 'pack-import.js', 'app.js', 'cardflow.css', 'shared/parse.js', 'shared/webfetch.js']) {
+    for (const file of ['index.html', 'index-demo.html', 'guide.html', 'base-page.html', 'subject-base.json', 'pages.json', 'prompt-data.js', 'postprocess.js', 'local-api.js', 'backup-zip.js', 'pack-import.js', 'app.js', 'cardflow.css', 'shared/parse.js']) {
       assert.ok(fs.existsSync(path.join(out, file)), `缺少 ${file}`);
     }
     const demoPage = fs.readFileSync(path.join(out, 'index-demo.html'), 'utf8');
     assert.ok(!/\{\{[\w.$#/-]+\}\}/.test(demoPage), '还有没替换掉的占位符');
     assert.ok(demoPage.includes('window.CardFlowLocal = true'), '离线开关没注入');
-    const order = ['/shared/render.js', '/shared/parse.js', '/shared/cards.js', '/shared/prompt.js', '/shared/generate.js', '/shared/media-note.js', '/shared/webfetch.js', '/shared/search.js', '/shared/research.js', '/postprocess.js', '/prompt-data.js', '/backup-zip.js', '/local-api.js'];
+    const order = ['/shared/render.js', '/shared/parse.js', '/shared/cards.js', '/shared/prompt.js', '/shared/generate.js', '/shared/media-note.js', '/postprocess.js', '/prompt-data.js', '/backup-zip.js', '/local-api.js'];
     let last = -1;
     for (const tag of order) {
       const at = demoPage.indexOf(tag);
@@ -171,9 +153,7 @@ test('build-shell 生成的离线页：资源齐全、没有残留占位符、�
       last = at;
     }
     assert.ok(demoPage.indexOf('/local-api.js') < demoPage.indexOf('/app.js'), '离线适配器必须在 app.js 之前注入');
-    // 手机版没有服务端 config.json，联网检索的 Key 要有一个只存本机的输入框
-    assert.ok(demoPage.includes('id="offlineSearchKey"'), '联网检索 Key 输入框没注入');
-    // 新手教程：入口按钮 + 可转发的说明页
+      // 新手教程：入口按钮 + 可转发的说明页
     assert.ok(demoPage.includes('id="offlineGuide"'), '新手教程按钮没注入');
     const guide = fs.readFileSync(path.join(out, 'guide.html'), 'utf8');
     assert.ok(guide.includes('复制说明文字'), '说明页要有「复制说明文字」按钮');

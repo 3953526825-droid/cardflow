@@ -190,16 +190,6 @@ test('页面引用的本地资源都要真的打进包里（少一个就是 404�
   }
 });
 
-test('离线版不预设检索服务商，也不再有必然失败的自动同步', () => {
-  const html = assets().bio;
-  assert.ok(!html.includes('Tavily Key'), '不能出现「Tavily Key」这种把服务商写死的标签');
-  assert.match(html, /检索 Key/, '改成中立的「检索 Key」');
-  assert.match(html, /src="\/offline-sync-off\.js"/, '自动同步要钉死为关，否则每次导入都会追一条失败提示');
-  assert.ok(fs.existsSync(path.join(assets().out, 'offline-sync-off.js')));
-  const source = fs.readFileSync(path.join(ROOT, 'public', 'offline-sync-off.js'), 'utf8');
-  assert.match(source, /defineProperty\(box, 'checked'/, '要用实例上的 checked 取值把开关钉死');
-});
-
 test('离线页多带一个 blob 下载适配器（导出/备份/诊断在 WebView 里才有反应）', () => {
   assert.match(assets().bio, /src="\/offline-download\.js"/);
   const source = fs.readFileSync(path.join(ROOT, 'public', 'offline-download.js'), 'utf8');

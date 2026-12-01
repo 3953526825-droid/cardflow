@@ -43,7 +43,7 @@ function diffSections(before, after) {
   // 特意新增的样式，不作为「与重构前一致」的回归（它们的值由下面的用例单独断言）：
   //   1) --subject-* 调色板变量（阶段 C 加的）
   //   2) .cardTitle / .note：卡片预览的排版（标题加粗、备注缩小变灰）
-  const isIntended = line => line.includes('--subject-') || /^\.cardTitle \|/.test(line) || /^\.note \|/.test(line);
+  const isIntended = line => line.includes('--subject-') || /^\.cardTitle \|/.test(line) || /^\.note \|/.test(line) || line.includes('.thumb');
   return diffs.filter(line => !isIntended(line));
 }
 

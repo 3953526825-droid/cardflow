@@ -35,7 +35,6 @@ for (const id of ['demo']) {
     assert.match(html, /class="exportType" value="cloze" checked/, '弹层里要能按类型多选：填空卡');
     assert.match(html, /class="exportType" value="occlusion" checked/, '弹层里要能按类型多选：图像遮挡卡');
     assert.match(html, /class="exportType" value="audio" checked/, '弹层里要能按类型多选：音频卡');
-    assert.match(html, /id="jinaUrl"/, 'Jina 中转地址输入框要在（手机直连 r.jina.ai 不通时用）');
     assert.match(html, /id="qrBox"/);
     assert.match(html, /id="qrImage"/);
     assert.match(html, /id="qrLink"/);
@@ -50,7 +49,6 @@ for (const id of ['demo']) {
     assert.match(html, /\.cardTitle\s*\{\s*font-weight:\s*700/, '预览卡片标题要加粗（以前生物那份预览被化学版覆盖，标题丢了加粗）');
     assert.match(html, /id="historyOpen"/, '右下角历史记录图标按钮必须在');
     assert.match(html, /id="historyBox"/, '历史记录的全屏层必须在');
-    assert.match(html, /id="limitSingle"[\s\S]*id="limitTotal"/, '调研字数上限的两个输入框都要在');
     assert.match(html, /id="imgQuality"/, '压缩档位选择要在');
     assert.match(html, /id="imagePreview"/, '压缩后大图预览层要在');
     assert.match(html, /id="imagePreviewImg"/, '大图预览的 img 要在');

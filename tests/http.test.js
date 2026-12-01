@@ -120,13 +120,11 @@ for (const subjectId of SUBJECTS) {
     const ctx = await contextFor(subjectId);
     const result = await ctx.server.api('/api/config');
     assert.equal(result.status, 200);
-    assert.deepEqual(Object.keys(result.json).sort(), ['apiUrl', 'hasKey', 'hasSearch', 'hasZhihu', 'model', 'tts']);
+    assert.deepEqual(Object.keys(result.json).sort(), ['apiUrl', 'hasKey', 'model', 'tts']);
     assert.equal(typeof result.json.tts, 'boolean', 'tts 只报可用性开关，不暴露语音名单');
     assert.equal(result.json.hasKey, true);
-    assert.equal(result.json.hasSearch, true);
-    assert.equal(result.json.hasZhihu, true);
     const raw = JSON.stringify(result.json);
-    for (const secret of ['test-api-key', 'test-zhihu-key', 'test-tavily-key']) {
+    for (const secret of ['test-api-key']) {
       assert.ok(!raw.includes(secret), `响应里不应出现密钥 ${secret}`);
     }
   });
@@ -201,32 +199,7 @@ for (const subjectId of SUBJECTS) {
     assert.match(result.json.error, /默认牌组不能删除/);
   });
 
-  test(`${label}/api/generate：带调研内容时提示词注入约束，图片照常发出`, async () => {
-    const ctx = await contextFor(subjectId);
-    const result = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: {
-        url: ctx.ai.url,
-        key: 'client-key',
-        model: 'test-model',
-        images: ['data:image/png;base64,AAAA'],
-        reference: '细胞膜是高考高频考点，流动镶嵌模型常考易错点。'
-      }
-    });
-    assert.equal(result.status, 200);
-    assert.equal(result.json.cards.length, 2);
-
-    const prompt = ctx.ai.lastPrompt();
-    assert.match(prompt, /联网考情调研/);
-    assert.match(prompt, /不是制卡素材/);
-    assert.match(prompt, /细胞膜是高考高频考点/);
-    assert.equal(ctx.ai.lastImages().length, 1, '图片必须仍然随请求发出');
-    assert.equal(ctx.ai.lastImages()[0].image_url.url, 'data:image/png;base64,AAAA');
-    assert.equal(ctx.ai.last().body.model, 'test-model');
-    assert.equal(ctx.ai.last().headers.authorization, 'Bearer client-key');
-  });
-
-  test(`${label}/api/generate：不带调研内容时不出现调研注入文案`, async () => {
+    test(`${label}/api/generate：不带调研内容时不出现调研注入文案`, async () => {
     const ctx = await contextFor(subjectId);
     const result = await ctx.server.api('/api/generate', {
       method: 'POST',
@@ -238,56 +211,7 @@ for (const subjectId of SUBJECTS) {
     assert.ok(!prompt.includes('不是制卡素材'));
   });
 
-  test(`${label}/api/generate：超长调研内容被截断到 20000 字`, async () => {
-    const ctx = await contextFor(subjectId);
-    const result = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'm', images: ['data:image/png;base64,CCCC'], reference: 'A'.repeat(30000) }
-    });
-    assert.equal(result.status, 200);
-    const prompt = ctx.ai.lastPrompt();
-    assert.ok(prompt.includes('A'.repeat(20000)), '应保留前 20000 字');
-    assert.ok(!prompt.includes('A'.repeat(20001)), '不得保留第 20001 字');
-  });
-
-  test(`${label}/api/generate：maxReference 可自定义（默认 20000，硬上限 60000，非法值回落默认）`, async () => {
-    const ctx = await contextFor(subjectId);
-    const wide = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'm', images: ['data:image/png;base64,DDDD'], reference: 'B'.repeat(50000), maxReference: 30000 }
-    });
-    assert.equal(wide.status, 200);
-    const widePrompt = ctx.ai.lastPrompt();
-    assert.ok(widePrompt.includes('B'.repeat(30000)), '应保留前 30000 字');
-    assert.ok(!widePrompt.includes('B'.repeat(30001)), '不得保留第 30001 字');
-
-    const capped = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'm', images: ['data:image/png;base64,DDDD'], reference: 'C'.repeat(70000), maxReference: 999999 }
-    });
-    assert.equal(capped.status, 200);
-    const cappedPrompt = ctx.ai.lastPrompt();
-    assert.ok(cappedPrompt.includes('C'.repeat(60000)), '硬上限是 60000 字');
-    assert.ok(!cappedPrompt.includes('C'.repeat(60001)), '不得保留第 60001 字');
-
-    const tiny = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'm', images: ['data:image/png;base64,DDDD'], reference: 'E'.repeat(900), maxReference: 1 }
-    });
-    assert.equal(tiny.status, 200);
-    assert.ok(ctx.ai.lastPrompt().includes('E'.repeat(500)), '低于下限夹到 500 字');
-
-    const fallback = await ctx.server.api('/api/generate', {
-      method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'm', images: ['data:image/png;base64,DDDD'], reference: 'D'.repeat(25000), maxReference: 'abc' }
-    });
-    assert.equal(fallback.status, 200);
-    const fallbackPrompt = ctx.ai.lastPrompt();
-    assert.ok(fallbackPrompt.includes('D'.repeat(20000)), '非法值回到默认 20000 字');
-    assert.ok(!fallbackPrompt.includes('D'.repeat(20001)), '不得保留第 20001 字');
-  });
-
-  test(`${label}/api/generate：缺少图片/模型时 400`, async () => {
+      test(`${label}/api/generate：缺少图片/模型时 400`, async () => {
     const ctx = await contextFor(subjectId);
     const noImage = await ctx.server.api('/api/generate', { method: 'POST', body: { url: ctx.ai.url, key: 'k', model: 'm', images: [] } });
     assert.equal(noImage.status, 400);
@@ -301,7 +225,7 @@ for (const subjectId of SUBJECTS) {
 
     const generated = await ctx.server.api('/api/generate', {
       method: 'POST',
-      body: { url: ctx.ai.url, key: 'k', model: 'demo-model', images: ['data:image/png;base64,AAAA'], reference: '细胞膜是高考高频考点' }
+      body: { url: ctx.ai.url, key: 'k', model: 'demo-model', images: ['data:image/png;base64,AAAA'] }
     });
     assert.equal(generated.status, 200);
     const cardCount = generated.json.cards.length;
@@ -324,7 +248,6 @@ for (const subjectId of SUBJECTS) {
     assert.equal(gen.model, 'demo-model');
     assert.equal(gen.total, cardCount);
     assert.equal(gen.basic + gen.cloze, cardCount);
-    assert.equal(gen.referenceChars, '细胞膜是高考高频考点'.length);
     assert.equal(gen.titles.length, cardCount, '列表里每张卡给一条摘要');
     assert.equal(gen.titles[0].length <= 80, true, '摘要要截断，别把整张卡塞进列表');
     assert.ok(typeof gen.ms === 'number' && gen.ms >= 0);
@@ -630,67 +553,6 @@ for (const subjectId of SUBJECTS) {
       await srv.stop();
       await new Promise(resolve => broken.close(resolve));
     }
-  });
-
-  test(`${label}/api/fetch：非法链接 400、上游非 200 返回可读中文错误`, async () => {
-    const ctx = await contextFor(subjectId);
-    const bad = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'not-a-url' } });
-    assert.equal(bad.status, 400);
-    assert.match(bad.json.error, /无效的链接/);
-
-    const forbidden = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/forbidden' } });
-    assert.equal(forbidden.status, 400);
-    assert.match(forbidden.json.error, /抓取原文失败（HTTP 403）/);
-  });
-
-  test(`${label}/api/fetch：清洗 Markdown 噪音，suspicious 标记正确`, async () => {
-    const ctx = await contextFor(subjectId);
-    const ok = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/normal' } });
-    assert.equal(ok.status, 200);
-    assert.equal(ok.json.suspicious, false);
-    assert.ok(ok.json.content.includes('磷脂双分子层'));
-    assert.ok(!ok.json.content.includes('Title:'));
-    assert.ok(!ok.json.content.includes('URL Source:'));
-    assert.ok(!ok.json.content.includes('!['), '图片 Markdown 应被去掉');
-    assert.ok(ok.json.content.includes('链接文字'), '链接应保留文字、去掉地址');
-    assert.ok(!ok.json.content.includes('http://example.com/b'));
-    assert.ok(ok.json.length >= ok.json.content.length, 'length 是清洗后的总字数，不小于返回片段');
-
-    const noisy = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/noise' } });
-    assert.equal(noisy.status, 200);
-    assert.equal(noisy.json.suspicious, true, '页面框架噪音达到 3 处应标记 suspicious');
-
-    const long = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/long' } });
-    assert.ok(long.json.length > 9000, `长文清洗后应远超 5000 字，实际 ${long.json.length}`);
-    const clamped = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/long', limit: 100 } });
-    assert.equal(clamped.json.content.length, 500, 'limit 下限是 500');
-    const big = await ctx.server.api('/api/fetch', { method: 'POST', body: { url: 'https://example.com/long', limit: 99999 } });
-    assert.equal(big.json.content.length, big.json.length, 'limit 上限 40000，长文完整返回');
-  });
-
-  test(`${label}/api/search：知乎 MCP over SSE（含 id 撞车的 ping 不被当成响应吞掉）`, async () => {
-    const ctx = await contextFor(subjectId);
-    const result = await ctx.server.api('/api/search', { method: 'POST', body: { query: '细胞膜 结构 考点', channel: 'zhihu', maxResults: 5 } });
-    assert.equal(result.status, 200, JSON.stringify(result.json));
-    assert.equal(result.json.provider, '知乎站内搜索');
-    assert.equal(result.json.results.length, 2);
-    assert.equal(result.json.results[0].title, '★ zhihu.com · 细胞膜的结构 考点总结');
-    assert.equal(result.json.results[0].url, 'https://www.zhihu.com/question/100', 'URL 上的查询串应被去掉');
-    assert.match(result.json.results[1].content, /糖蛋白只分布在细胞膜外侧/);
-
-    assert.ok(ctx.zhihu.state.connects >= 1, '应建立过 SSE 连接');
-    assert.ok(ctx.zhihu.state.toolCalls >= 1, '应发过 tools/call');
-    assert.ok(ctx.zhihu.state.pongs.length >= 1, '收到服务端 ping 后必须回空 result，才不会被当成响应吞掉');
-    const pong = ctx.zhihu.state.pongs[0];
-    assert.equal(pong.method, undefined);
-    assert.deepEqual(pong.result, {});
-  });
-
-  test(`${label}/api/search：空检索词 400`, async () => {
-    const ctx = await contextFor(subjectId);
-    const result = await ctx.server.api('/api/search', { method: 'POST', body: { query: '   ' } });
-    assert.equal(result.status, 400);
-    assert.match(result.json.error, /请输入检索关键词/);
   });
 
   test(`${label}未知接口返回 404`, async () => {
