@@ -275,3 +275,27 @@ test('单卡重试：遮挡卡允许模型微调 masks（返回了就用，垃�
   assert.equal(shared.masksUsable([{ x: 'a', y: 0, w: 0.1, h: 0.1 }]), false);
   assert.equal(shared.masksUsable([]), false);
 });
+
+test('image_occlusion_suggestions 会转成 occlusion 卡并补上对应图片（旧写法兜底）', () => {
+  const images = ['data:image/png;base64,AA', 'data:image/png;base64,BB'];
+  const text = JSON.stringify({
+    cards: [{ type: 'basic', front: '问题', back: '答案' }],
+    image_occlusion_suggestions: [
+      { imageIndex: 1, front: '看表回答', back: '答案区域', masks: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }] },
+      { imageIndex: 0, masks: [] }
+    ]
+  });
+  const generated = shared.parseGenerated({ ...data, images }, text, null);
+  const occ = generated.cards.filter(card => card.type === 'occlusion');
+  assert.equal(occ.length, 1, '只有带合法 masks 的建议才转卡');
+  assert.equal(occ[0].image, images[1], 'imageIndex 对应的输入图片要补回');
+  assert.equal(occ[0].front, '看表回答');
+  assert.equal(occ[0].masks.length, 1);
+});
+
+test('生成提示：允许遮挡时明确要求有图表就出遮挡卡，未勾选时明确禁止', () => {
+  const allowed = shared.generateMessages(subject, data)[0].text;
+  assert.match(allowed, /必须为其中最重要的图表生成 occlusion 卡片/);
+  const disabled = shared.generateMessages(subject, { ...data, enabledTypes: ['basic', 'cloze'] })[0].text;
+  assert.match(disabled, /不要生成 type 为 occlusion/);
+});

@@ -59,6 +59,11 @@ function generateMessages(subject, data) {
   const typeHint = allowedTypes.length && allowedTypes.length < 4
     ? `\n本次只允许输出这些卡片 type：${allowedTypes.join('、')}；其它类型一律不要生成。`
     : '';
+  // 遮挡卡：以前只把格式埋在「可选类型」一句话里，模型基本不产；这里按勾选状态明确要求或明确禁止。
+  const occlusionEnabled = !allowedTypes.length || allowedTypes.includes('occlusion');
+  const occlusionHint = occlusionEnabled
+    ? '\n资料里有表格、流程图、结构图或对比图时，必须为其中最重要的图表生成 occlusion 卡片（不要只生成普通卡和填空卡）：imageIndex 是输入图片从 0 开始的序号，masks 是 0～1 的归一化矩形，每张 1～6 个遮挡框。'
+    : '\n本次未勾选图像遮挡卡，不要生成 type 为 occlusion 的卡片。';
   const groupExample = (typeof data.groupExample === 'string' && /^data:image\//.test(data.groupExample)) ? data.groupExample : '';
   let prompt = buildPrompt(subject, { ...data, extraRules: '' });
   // 无图片/无资料时学科提示词里「只依据图片资料」会与本次任务直接冲突，模型可能拒绝或吐空数组——
@@ -66,7 +71,7 @@ function generateMessages(subject, data) {
   if (!hasImages && !hasText) prompt = '【本次没有上传任何图片或资料文本】下面的制卡任务完全由「本次额外生成规则」中用户给出的主题与要求驱动；学科说明里「只依据图片资料 / 图片为准」等要求本次不适用，请照常输出卡片，不要因此拒绝生成或输出空数组。\n\n' + prompt;
   // 以前 {{extra}} 只装「本次额外规则」，全局规则另拼在主提示词末尾——两段都埋在长文中间，模型容易当背景音。
   // 现在两者统一成一条最高优先级约束块（见 rulesBlock），放在图片之前、紧挨输出要求。
-  const content = [{ type: 'text', text: prompt + '\n可选卡片 type: occlusion（imageIndex: 当前输入图像的从0开始序号，masks:[{x,y,w,h}]归一化矩形，front/back），audio（front/back 按用户要求；要朗读的原文逐字放进 speak 字段，音频由本地 TTS 自动合成，绝不要自己编造 audio 或音频字段，也不要因为没给音频而拒绝）。普通卡与填空卡规则不变。每张卡如能精确定位，应提供 source:{file,page,quote}，quote 必须逐字摘录原文；无法定位时不要编造。' + typeHint + groupHint }];
+  const content = [{ type: 'text', text: prompt + '\n可选卡片 type: occlusion（imageIndex: 当前输入图像的从0开始序号，masks:[{x,y,w,h}]归一化矩形，front/back），audio（front/back 按用户要求；要朗读的原文逐字放进 speak 字段，音频由本地 TTS 自动合成，绝不要自己编造 audio 或音频字段，也不要因为没给音频而拒绝）。普通卡与填空卡规则不变。每张卡如能精确定位，应提供 source:{file,page,quote}，quote 必须逐字摘录原文；无法定位时不要编造。' + typeHint + occlusionHint + groupHint }];
   if (Array.isArray(data.sources)) content.push({type:'text',text:'本批资料来源（仅可从实际材料定位，不得虚构引用）：'+JSON.stringify(data.sources).slice(0,20000)});
   // 本批是第几页：以前只给模型一份 1–8 页的清单，它拿不准就每张卡都填第 1 页（真机反馈）。
   // 把批次页范围明确写出来，并说清楚「清单只是本批包含哪些页」。
@@ -182,9 +187,33 @@ function emptyReplyError(reply) {
   return 'AI 未返回卡片内容。';
 }
 
+/** 旧提示词把图表塞在 image_occlusion_suggestions 里，而下游只认 cards —— 于是遮挡卡永远不生成。
+    这里把「带 imageIndex 和合法 masks」的条目直接转成 occlusion 卡片（新提示词已改为直接输出 cards，
+    这条只是兼容模型的旧写法，多一层兜底）。 */
+function adoptOcclusionSuggestions(generated) {
+  if (!generated || !Array.isArray(generated.image_occlusion_suggestions)) return generated;
+  const converted = generated.image_occlusion_suggestions
+    .filter(item => item && typeof item === 'object' && Number.isInteger(item.imageIndex) && masksUsable(item.masks))
+    .map(item => ({
+      type: 'occlusion',
+      priority: item.priority || 'P1',
+      tags: Array.isArray(item.tags) && item.tags.length ? item.tags : ['学习卡片'],
+      front: String(item.front || item.question || item.title || '识别图中遮挡部分'),
+      back: String(item.back || item.answer || ''),
+      note: String(item.note || ''),
+      imageIndex: item.imageIndex,
+      masks: item.masks
+    }));
+  if (converted.length) {
+    generated.cards = Array.isArray(generated.cards) ? generated.cards.concat(converted) : converted;
+    console.log(`[occlusion] 从 image_occlusion_suggestions 补入 ${converted.length} 张遮挡卡。`);
+  }
+  return generated;
+}
+
 /** AI 返回的文本 → 卡片对象：有 postprocess 的学科走宽容解析，其余保持严格解析（与重构前一致）。 */
 function parseGenerated(data, text, postprocess) {
-  const generated = postprocess ? postprocess.normalizeGeneratedCards(text) : parseGeneratedJson(text);
+  const generated = adoptOcclusionSuggestions(postprocess ? postprocess.normalizeGeneratedCards(text) : parseGeneratedJson(text));
   if (Array.isArray(generated.cards)) generated.cards.forEach(card=>{if(card.type==='occlusion' && Number.isInteger(card.imageIndex)) card.image=data.images[card.imageIndex]; if(Array.isArray(data.sources))card.sourceCandidates=data.sources;});
   return generated;
 }

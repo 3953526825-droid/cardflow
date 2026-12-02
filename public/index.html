@@ -1134,16 +1134,23 @@ body[data-subject="demo"]:after {
 <details id="resultBox" class="box"><summary>{{copy.resultSummary}}</summary><div class="inside"><textarea id="json" placeholder="生成后的 JSON 会显示在这里，也可以手动粘贴 JSON"></textarea><button id="preview" class="secondary">{{copy.previewLabel}}</button><button id="import">导入 Anki</button><label id="groupPreviewRow" class="inlineCheck" hidden style="margin:8px 0 0"><input id="groupPreview" type="checkbox"> 按分组预览（显示每张卡属于哪个子牌组；需先勾「自动分层导入」）</label><button id="syncAnki" class="secondary">同步 AnkiWeb</button><label class="muted" style="display:flex;align-items:center;gap:6px;margin:8px 0 0"><input id="autoSync" type="checkbox" style="flex:0 0 auto;width:auto;min-width:0"> 导入成功后自动同步（手机上点一次导入就完事）</label><div class="searchRow"><button id="downloadApkg" class="secondary" title="导出成 Anki 安装包（含图片与音频）：手机上的 AnkiDroid / AnkiMobile 打开就直接导入，不需要电脑上的 Anki。点它时会让你确认包含哪些类型。">下载 .apkg</button></div><button id="retry" class="secondary" disabled>重试生成</button><div id="cards" class="cards"></div></div></details><div id="status" class="status">正在初始化……</div></main><div id="exportGate" hidden style="position:fixed;inset:0;z-index:1450;background:rgba(10,22,36,.55);display:flex;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#17263d;border-radius:14px;max-width:420px;width:100%;padding:16px 18px"><b id="exportGateTitle" style="font-size:16px">确认导入 Anki</b><div class="muted" style="margin:8px 0 4px;font-size:13px">勾选要包含的卡片类型；没勾的类型整类不参与。之后还可以在卡片列表里按张取消勾选。</div><div style="display:flex;flex-direction:column;gap:6px;margin:8px 0 12px"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="basic" checked>普通卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="cloze" checked>填空卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="occlusion" checked>图像遮挡卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="audio" checked>音频卡</label></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="exportGateOk">确认导入</button><button id="exportGateCancel" class="secondary">取消</button></div></div></div><div id="toast" class="toast" role="status" aria-live="polite"></div><button id="historyOpen" title="历史记录（每次生成 / 导入一条）" aria-label="历史记录" style="position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:1300;width:46px;height:46px;padding:0;border:none;border-radius:50%;background:{{subject.themeColor}};color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3"/><path d="M3 4.5v5h5"/><path d="M12 7.8V12l3.2 2"/></svg></button><div id="historyBox" hidden style="position:fixed;inset:0;z-index:1400;background:rgba(255,255,255,.985);overflow:auto;padding:16px 14px calc(28px + env(safe-area-inset-bottom,0px))"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px"><b style="font-size:16px">历史记录</b><span id="historyInfo" class="muted"></span><span style="flex:1"></span><button id="historyRefresh" class="secondary">刷新</button><button id="historyClose" class="secondary">关闭</button></div><div class="muted" id="historyFile"></div><div id="historyList"></div></div><div id="imagePreview" hidden style="position:fixed;inset:0;z-index:1500;background:rgba(10,22,36,.94);overflow:auto;padding:14px 12px calc(24px + env(safe-area-inset-bottom,0px))"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px;color:#fff"><b style="font-size:15px">压缩后预览</b><span id="imagePreviewInfo" style="font-size:12px;opacity:.88"></span><span style="flex:1"></span><button id="imagePreviewClose" class="secondary">关闭</button></div><div id="imagePreviewHint" style="color:#cfe0ee;font-size:12px;margin:0 0 8px">这就是即将上传给 AI 的那张图（按当前压缩档位处理过）。点图可切换「适应屏幕 / 100%」。</div><img id="imagePreviewImg" alt="压缩后的教材图片" style="display:block;margin:0 auto;max-width:100%;background:#fff;border-radius:8px"></div>{{subjectScript}}<script src="{{subject.base}}vendor/qrcode-generator-1.4.4.js"></script><script src="{{subject.base}}app.js?v={{subject.assetVersion}}"></script><script src="{{subject.base}}workflow.js?v=1"></script></body></html>
 <style>
 /* 缩略图：分三区：图+序号、压缩信息、操作条 */
-[data-subject="demo"] .thumbs { margin-top: 12px; }
+[data-subject="demo"] .thumbs {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+  gap: 12px 10px;
+  margin-top: 12px;
+}
 [data-subject="demo"] .thumb {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 [data-subject="demo"] .thumbPic {
   position: relative;
-  width: 130px;
-  height: 96px;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 130 / 96;
 }
 [data-subject="demo"] .thumbPic img {
   width: 100%;
@@ -1182,6 +1189,7 @@ body[data-subject="demo"]:after {
 [data-subject="demo"] .thumbMove {
   display: flex;
   gap: 2px;
+  flex: 0 0 auto;
 }
 [data-subject="demo"] .thumbUp, [data-subject="demo"] .thumbDown {
   width: 24px;
@@ -1208,9 +1216,13 @@ body[data-subject="demo"]:after {
   cursor: not-allowed;
 }
 [data-subject="demo"] .thumbDel {
-  flex: 1;
+  flex: 0 0 auto;
+  margin-left: auto;
+  height: 22px;
   min-width: 0;
-  padding: 6px 8px;
+  min-height: 0;
+  padding: 0 8px;
+  line-height: 1;
   border-radius: 4px;
   border: 1px solid #d9a8a8;
   background: #fff5f5;
