@@ -87,6 +87,27 @@ for (const subject of SUBJECTS) {
     assert.equal(value(subject, '.grid', 'grid-template-columns', 760), '1fr');
   });
 
+  test(`[${subject}] 缩略图：flex 等宽两列、4:3 由 padding 撑出、工具条绝对贴底`, () => {
+    assert.equal(value(subject, '.thumbs', 'display', 390), 'flex');
+    assert.equal(value(subject, '.thumbs', 'flex-wrap', 390), 'wrap');
+    assert.equal(value(subject, '.thumb', 'flex', 390), '0 0 calc(50% - 8px)', '手机两列各占一半（减去外边距）');
+    assert.equal(value(subject, '.thumb', 'flex', 1280), '0 0 calc(33.333% - 8px)', '宽屏三列');
+    assert.equal(value(subject, '.thumbPic', 'height', 390), '0');
+    assert.equal(value(subject, '.thumbPic', 'padding-top', 390), '75%', '4:3 靠 padding-top 撑高，兼容旧 WebView');
+    assert.equal(value(subject, '.thumbPic img', 'object-fit', 390), 'cover');
+    assert.equal(value(subject, '.thumbChip', 'position', 390), 'absolute');
+    assert.equal(value(subject, '.thumbChip', 'height', 390), '18px');
+    assert.equal(value(subject, '.thumbChip', 'text-overflow', 390), 'ellipsis');
+    assert.equal(value(subject, '.thumbBar', 'position', 390), 'absolute');
+    assert.equal(value(subject, '.thumbBar', 'bottom', 390), '0');
+    assert.equal(value(subject, '.thumbBar', 'height', 390), '26px');
+    assert.equal(value(subject, '.thumbBar', 'display', 390), 'flex');
+    assert.equal(value(subject, '.thumbBar', 'justify-content', 390), 'space-between');
+    assert.equal(value(subject, '.thumbBar button', 'height', 390), '22px');
+    assert.equal(value(subject, '.thumbBar button', 'min-width', 390), '22px');
+    assert.equal(value(subject, '.thumbDel', 'margin-left', 390), 'auto');
+  });
+
   test(`[${subject}] 与重构前逐条一致：探针快照零差异`, () => {
     const { base, current } = currentFor(subject);
     const diffs = diffSections(base.viewport, current.viewport);

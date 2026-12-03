@@ -293,9 +293,117 @@ test('image_occlusion_suggestions 会转成 occlusion 卡并补上对应图片�
   assert.equal(occ[0].masks.length, 1);
 });
 
-test('生成提示：允许遮挡时明确要求有图表就出遮挡卡，未勾选时明确禁止', () => {
+/* ===== 遮挡框后处理（真机反馈：框太多、位置不准、覆盖不全） ===== */
+
+const occImages = ['data:image/png;base64,AA'];
+
+test('遮挡后处理：一图多框保留在同一张卡（两个表格两个框，不拆卡）', () => {
+  const text = JSON.stringify({ cards: [
+    { type: 'occlusion', front: '看两个表回答', back: '答案', imageIndex: 0, masks: [
+      { x: 0.1, y: 0.2, w: 0.5, h: 0.3 },
+      { x: 0.1, y: 0.6, w: 0.5, h: 0.3 }
+    ] }
+  ] });
+  const generated = shared.parseGenerated({ ...data, images: occImages }, text, null);
+  assert.equal(generated.cards.length, 1, '一张图只生成一张遮挡卡');
+  assert.equal(generated.cards[0].type, 'occlusion');
+  assert.deepEqual(generated.cards[0].masks, [
+    { x: 0.1, y: 0.2, w: 0.5, h: 0.3 },
+    { x: 0.1, y: 0.6, w: 0.5, h: 0.3 }
+  ], '两个框留在同一张卡，且不拆成多张');
+});
+
+test('遮挡后处理：面积过小的碎片框被丢弃，整块答案框保留', () => {
+  const text = JSON.stringify({ cards: [
+    { type: 'occlusion', front: '看表回答', back: '答案', imageIndex: 0, masks: [
+      { x: 0.2, y: 0.3, w: 0.4, h: 0.2 },
+      { x: 0.7, y: 0.5, w: 0.005, h: 0.005 }
+    ] }
+  ] });
+  const generated = shared.parseGenerated({ ...data, images: occImages }, text, null);
+  assert.equal(generated.cards.length, 1);
+  assert.deepEqual(generated.cards[0].masks, [{ x: 0.2, y: 0.3, w: 0.4, h: 0.2 }], 'w*h < 0.0005 的碎片不保留');
+});
+
+test('遮挡后处理：0 个有效框的遮挡卡整卡丢弃，普通卡不受影响', () => {
+  const text = JSON.stringify({ cards: [
+    { type: 'basic', front: '普通问题', back: '普通答案' },
+    { type: 'occlusion', front: '坏卡', back: '答案', imageIndex: 0, masks: [
+      { x: 0.5, y: 0.5, w: 0.001, h: 0.001 },
+      { x: '偏了', y: 0.2, w: 0.1, h: 0.1 }
+    ] }
+  ] });
+  const generated = shared.parseGenerated({ ...data, images: occImages }, text, null);
+  assert.equal(generated.cards.length, 1, '没有有效框的遮挡卡整卡丢弃');
+  assert.equal(generated.cards[0].type, 'basic');
+});
+
+test('遮挡后处理：IoU > 0.8 的重复框只留面积大的', () => {
+  const text = JSON.stringify({ cards: [
+    { type: 'occlusion', front: '看表回答', back: '答案', imageIndex: 0, masks: [
+      { x: 0.1, y: 0.1, w: 0.45, h: 0.45 },
+      { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }
+    ] }
+  ] });
+  const generated = shared.parseGenerated({ ...data, images: occImages }, text, null);
+  assert.deepEqual(generated.cards[0].masks, [{ x: 0.1, y: 0.1, w: 0.5, h: 0.5 }], '重叠框去重后保留面积大的');
+});
+
+test('image_occlusion_suggestions 旧写法同样清洗：碎片框被丢弃、有效框保留', () => {
+  const text = JSON.stringify({
+    cards: [],
+    image_occlusion_suggestions: [{
+      imageIndex: 0,
+      front: '看表回答',
+      back: '答案',
+      masks: [
+        { x: 0.2, y: 0.3, w: 0.4, h: 0.2 },
+        { x: 0.9, y: 0.9, w: 0.004, h: 0.004 }
+      ]
+    }]
+  });
+  const generated = shared.parseGenerated({ ...data, images: occImages }, text, null);
+  const occ = generated.cards.filter(card => card.type === 'occlusion');
+  assert.equal(occ.length, 1);
+  assert.deepEqual(occ[0].masks, [{ x: 0.2, y: 0.3, w: 0.4, h: 0.2 }]);
+});
+
+test('遮挡卡不占 maxCards 额度：maxCards 很小时普通卡按上限截断、遮挡卡全部保留', async () => {
+  const payload = JSON.stringify({ cards: [
+    { type: 'basic', priority: 'P1', front: 'A', back: 'a' },
+    { type: 'occlusion', priority: 'P1', front: '看表1', back: '答案1', imageIndex: 0, masks: [{ x: 0.1, y: 0.1, w: 0.5, h: 0.4 }] },
+    { type: 'basic', priority: 'P2', front: 'B', back: 'b' },
+    { type: 'occlusion', priority: 'P2', front: '看表2', back: '答案2', imageIndex: 0, masks: [{ x: 0.1, y: 0.6, w: 0.5, h: 0.3 }] }
+  ] });
+  const send = async () => ({ status: 200, bodyText: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: payload } }] }) });
+  const runData = { ...data, maxCards: 1, images: occImages };
+  const { generated } = await shared.generateCards({
+    subject, data: runData, content, send, parse: text => shared.parseGenerated(runData, text, null)
+  });
+  assert.deepEqual(generated.cards.map(card => card.type), ['basic', 'occlusion', 'occlusion'], '普通卡截到 1 张，两张遮挡卡都保留');
+  assert.equal(generated.clamped, 1, '只报普通卡截掉的 1 张');
+});
+
+test('每批遮挡卡软上限 8 张：超出从尾部丢弃', () => {
+  const cards = Array.from({ length: 10 }, (_, i) => ({
+    type: 'occlusion', front: `O${i + 1}`, back: '答案', masks: [{ x: 0.1, y: 0.1, w: 0.5, h: 0.4 }]
+  }));
+  cards.push({ type: 'basic', priority: 'P1', front: 'KEEP', back: 'k' });
+  const generated = { cards };
+  const removed = shared.clampToMaxCards(generated, 5);
+  assert.equal(removed, 2, '10 张遮挡卡只留前 8 张');
+  assert.equal(generated.cards.filter(card => card.type === 'occlusion').length, 8);
+  assert.equal(generated.cards.at(-1).front, 'KEEP', '普通卡不受遮挡卡软上限影响');
+  assert.equal(generated.cards[7].front, 'O8', '保留前 8 张，尾部 O9/O10 丢弃');
+});
+
+test('生成提示：允许遮挡时明确要求一图一卡、按表格数量给框、整块覆盖、同时遮揭；未勾选时明确禁止', () => {
   const allowed = shared.generateMessages(subject, data)[0].text;
-  assert.match(allowed, /必须为其中最重要的图表生成 occlusion 卡片/);
+  assert.match(allowed, /一张图片只生成一张遮挡卡/, '一图一卡');
+  assert.match(allowed, /两个表格就两个框/, '按需要遮挡的表格/答案块给框');
+  assert.match(allowed, /整块盖住/, '每个框整块覆盖答案区域');
+  assert.match(allowed, /正面同时遮住、翻面同时揭开/, '多框同卡、同时遮揭');
+  assert.doesNotMatch(allowed, /1～6 个遮挡框/, '不再允许零散小框');
   const disabled = shared.generateMessages(subject, { ...data, enabledTypes: ['basic', 'cloze'] })[0].text;
   assert.match(disabled, /不要生成 type 为 occlusion/);
 });

@@ -6,6 +6,8 @@
 const shared = (typeof module !== 'undefined' && module.exports)
   ? { ...require('./prompt'), ...require('./parse') }
   : root.CardFlowShared;
+// 遮挡框夹取复用 public/core.js（与编辑器、导入口径一致）；离线页 core.js 先于 shared/*.js 加载。
+const core = (typeof module !== 'undefined' && module.exports) ? require('../../public/core.js') : root.CardFlowCore;
 const { buildPrompt, parseGeneratedJson } = shared;
 
 /** 本批页范围（只对带 page 的来源有用；纯文字资料没有页码就不写）。 */
@@ -62,7 +64,7 @@ function generateMessages(subject, data) {
   // 遮挡卡：以前只把格式埋在「可选类型」一句话里，模型基本不产；这里按勾选状态明确要求或明确禁止。
   const occlusionEnabled = !allowedTypes.length || allowedTypes.includes('occlusion');
   const occlusionHint = occlusionEnabled
-    ? '\n资料里有表格、流程图、结构图或对比图时，必须为其中最重要的图表生成 occlusion 卡片（不要只生成普通卡和填空卡）：imageIndex 是输入图片从 0 开始的序号，masks 是 0～1 的归一化矩形，每张 1～6 个遮挡框。'
+    ? '\n资料里有表格、流程图、结构图或对比图时，必须生成 occlusion 卡片（不要只生成普通卡和填空卡）。一张图片只生成一张遮挡卡；图片里有几个需要遮挡的表格/图表/答案块，就在这张卡里放几个 mask（两个表格就两个框），不要拆成多张卡，也不要漏掉应遮的表。imageIndex 是输入图片从 0 开始的序号；masks 是相对整张图归一化的矩形数组（0～1）。每个 mask 必须整块盖住对应表格/答案块的答案区域（整列/整行/整个单元格），不要用零散文字碎片框，只盖答案、不盖题干、表头、题号和图注。同一张卡的所有框在正面同时遮住、翻面同时揭开。'
     : '\n本次未勾选图像遮挡卡，不要生成 type 为 occlusion 的卡片。';
   const groupExample = (typeof data.groupExample === 'string' && /^data:image\//.test(data.groupExample)) ? data.groupExample : '';
   let prompt = buildPrompt(subject, { ...data, extraRules: '' });
@@ -187,13 +189,71 @@ function emptyReplyError(reply) {
   return 'AI 未返回卡片内容。';
 }
 
+/* ===== 遮挡框后处理：夹取 0–1、丢掉碎片、重叠去重、没框就丢卡 =====
+   模型常把一列表格拆成十几个文字小框，或者把同一个表头/表体重复给两遍。真机反馈「框太多、
+   位置不准、覆盖不全」——这里统一收口（parseGenerated 与 image_occlusion_suggestions 两条路径共用）。 */
+const MASK_MIN_AREA = 0.0005;   // 归一化面积小于这个值的框只可能是文字碎片
+const MASK_IOU_MAX = 0.8;       // 两个框几乎重合时只留面积大的那个
+
+/** 单个框夹取到 0–1（与 public/core.js 的 clampMask 完全同一口径；core 缺失时退回等价实现）。 */
+function clampMaskToImage(mask) {
+  if (core && typeof core.clampMask === 'function') return core.clampMask(mask);
+  const num = (v, fallback) => Number.isFinite(Number(v)) ? Number(v) : fallback;
+  const clamp = (v, min, max) => Math.min(Math.max(v, min), max);
+  const MIN = 0.02;
+  const x = clamp(num(mask && mask.x, 0), 0, 1 - MIN);
+  const y = clamp(num(mask && mask.y, 0), 0, 1 - MIN);
+  const w = clamp(num(mask && mask.w, 0), MIN, 1 - x);
+  const h = clamp(num(mask && mask.h, 0), MIN, 1 - y);
+  const round = v => Number(v.toFixed(4));
+  return { x: round(x), y: round(y), w: round(w), h: round(h) };
+}
+
+function maskArea(mask) { return mask.w * mask.h; }
+function maskIoU(a, b) {
+  const width = Math.max(0, Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x));
+  const height = Math.max(0, Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y));
+  const intersection = width * height;
+  const union = maskArea(a) + maskArea(b) - intersection;
+  return union > 0 ? intersection / union : 0;
+}
+
+/** 返回清洗后的框数组：不做「按框拆卡」，同一张卡里的多个框原样保留（只去碎片与重复）。 */
+function sanitizeMasks(masks) {
+  if (!Array.isArray(masks)) return [];
+  const valid = masks
+    .filter(mask => mask && typeof mask === 'object' && !Array.isArray(mask)
+      && ['x', 'y', 'w', 'h'].every(key => Number.isFinite(Number(mask[key])))
+      && Number(mask.w) > 0 && Number(mask.h) > 0)   // 坐标不是数字/宽高非正：垃圾数据，直接丢
+    .map(clampMaskToImage)
+    .filter(mask => Number.isFinite(mask.w) && Number.isFinite(mask.h) && maskArea(mask) >= MASK_MIN_AREA);
+  const kept = [];
+  valid.forEach(mask => {
+    const duplicateAt = kept.findIndex(other => maskIoU(other, mask) > MASK_IOU_MAX);
+    if (duplicateAt < 0) kept.push(mask);
+    else if (maskArea(mask) > maskArea(kept[duplicateAt])) kept[duplicateAt] = mask;
+  });
+  return kept;
+}
+
+/** 所有遮挡卡：清洗 masks；0 个有效框的整卡丢弃。普通卡/填空卡/音频卡一张不动。 */
+function sanitizeOcclusionCards(generated) {
+  if (!generated || !Array.isArray(generated.cards)) return generated;
+  generated.cards = generated.cards.filter(card => {
+    if (!card || card.type !== 'occlusion') return true;
+    card.masks = sanitizeMasks(card.masks);
+    return card.masks.length > 0;
+  });
+  return generated;
+}
+
 /** 旧提示词把图表塞在 image_occlusion_suggestions 里，而下游只认 cards —— 于是遮挡卡永远不生成。
     这里把「带 imageIndex 和合法 masks」的条目直接转成 occlusion 卡片（新提示词已改为直接输出 cards，
     这条只是兼容模型的旧写法，多一层兜底）。 */
 function adoptOcclusionSuggestions(generated) {
   if (!generated || !Array.isArray(generated.image_occlusion_suggestions)) return generated;
   const converted = generated.image_occlusion_suggestions
-    .filter(item => item && typeof item === 'object' && Number.isInteger(item.imageIndex) && masksUsable(item.masks))
+    .filter(item => item && typeof item === 'object' && Number.isInteger(item.imageIndex))
     .map(item => ({
       type: 'occlusion',
       priority: item.priority || 'P1',
@@ -202,8 +262,9 @@ function adoptOcclusionSuggestions(generated) {
       back: String(item.back || item.answer || ''),
       note: String(item.note || ''),
       imageIndex: item.imageIndex,
-      masks: item.masks
-    }));
+      masks: sanitizeMasks(item.masks)
+    }))
+    .filter(card => card.masks.length > 0);
   if (converted.length) {
     generated.cards = Array.isArray(generated.cards) ? generated.cards.concat(converted) : converted;
     console.log(`[occlusion] 从 image_occlusion_suggestions 补入 ${converted.length} 张遮挡卡。`);
@@ -213,7 +274,7 @@ function adoptOcclusionSuggestions(generated) {
 
 /** AI 返回的文本 → 卡片对象：有 postprocess 的学科走宽容解析，其余保持严格解析（与重构前一致）。 */
 function parseGenerated(data, text, postprocess) {
-  const generated = adoptOcclusionSuggestions(postprocess ? postprocess.normalizeGeneratedCards(text) : parseGeneratedJson(text));
+  const generated = sanitizeOcclusionCards(adoptOcclusionSuggestions(postprocess ? postprocess.normalizeGeneratedCards(text) : parseGeneratedJson(text)));
   if (Array.isArray(generated.cards)) generated.cards.forEach(card=>{if(card.type==='occlusion' && Number.isInteger(card.imageIndex)) card.image=data.images[card.imageIndex]; if(Array.isArray(data.sources))card.sourceCandidates=data.sources;});
   return generated;
 }
@@ -324,26 +385,46 @@ function enforceEnabledTypes(generated, enabledTypes) {
   return generated;
 }
 
-/** 按「最多张数」硬截断（真机反馈：min=1/max=1 一次出 4-5 张，提示词是软约束管不住）。
+/** 遮挡卡的每批软上限：数量由图片内容决定，不再被「最多 N 张」挤掉；但一批超过 8 张时从尾部丢弃。 */
+const MAX_OCCLUSION_CARDS = 8;
+
+/** 按「最多张数」硬截断非遮挡卡（真机反馈：min=1/max=1 一次出 4-5 张，提示词是软约束管不住）。
  *  优先级（P1 > P2 > …）高的先留下，同级里靠前的优先；超出的张数在返回值里说明，
- *  调用方（页面状态栏）把「已按上限截断 N 张」告诉用户。 */
+ *  调用方（页面状态栏）把「已按上限截断 N 张」告诉用户。
+ *  遮挡卡不占 maxCards 额度、一张不截（图片里有几个表就是几个框，全在同一张卡里），
+ *  只受每批 8 张的软上限约束；顺序保持原批次顺序，预览编号不乱。 */
 function clampToMaxCards(generated, maxCards) {
+  if (!generated || !Array.isArray(generated.cards)) return 0;
   const max = Math.floor(Number(maxCards));
-  if (!generated || !Array.isArray(generated.cards) || !Number.isFinite(max) || max <= 0) return 0;
-  if (generated.cards.length <= max) return 0;
-  const rankOf = card => {
-    const m = /^P\s*(\d+)$/i.exec(String((card && card.priority) || ''));
-    return m ? Number(m[1]) : 99;   // 没写 priority 或写得不规范的当成最低档
-  };
-  const kept = generated.cards
+  const hasMax = Number.isFinite(max) && max > 0;
+  const cards = generated.cards;
+  const keep = new Set();
+  let occlusionCount = 0;
+  cards.forEach((card, index) => {
+    if (card && card.type === 'occlusion') {
+      occlusionCount += 1;
+      if (occlusionCount <= MAX_OCCLUSION_CARDS) keep.add(index);   // 超出从尾部丢弃
+    }
+  });
+  const others = cards
     .map((card, index) => ({ card, index }))
-    .sort((a, b) => rankOf(a.card) - rankOf(b.card) || a.index - b.index)
-    .slice(0, max)
-    .sort((a, b) => a.index - b.index)   // 保留卡在原批次里的顺序，预览编号不乱
-    .map(item => item.card);
-  const removed = generated.cards.length - max;
+    .filter(item => !(item.card && item.card.type === 'occlusion'));
+  if (!hasMax || others.length <= max) {
+    others.forEach(item => keep.add(item.index));
+  } else {
+    const rankOf = card => {
+      const m = /^P\s*(\d+)$/i.exec(String((card && card.priority) || ''));
+      return m ? Number(m[1]) : 99;   // 没写 priority 或写得不规范的当成最低档
+    };
+    others
+      .sort((a, b) => rankOf(a.card) - rankOf(b.card) || a.index - b.index)
+      .slice(0, max)
+      .forEach(item => keep.add(item.index));
+  }
+  if (keep.size === cards.length) return 0;
+  const kept = cards.filter((card, index) => keep.has(index));
   generated.cards = kept;
-  return removed;
+  return cards.length - kept.length;
 }
 
 /** 生成卡片：请求 → 解析；解析失败自动带纠正语重试一次（默认只重试一次，不多花钱）。 */

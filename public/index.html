@@ -519,21 +519,134 @@ body[data-subject="demo"]:after {
 [data-subject="demo"] .drop.active {
   background: #e2f1fc;
 }
+/* 缩略图：固定 4:3 裁切，序号/信息/操作条全部叠在图片上；只用 flex + padding 兼容旧 WebView */
 [data-subject="demo"] .thumbs {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 12px;
+  margin: -4px;
 }
 [data-subject="demo"] .thumb {
   position: relative;
+  flex: 0 0 calc(50% - 8px);
+  margin: 4px;
+  background: #f5f7fa;
+  border: 1px solid #dde3ea;
+  border-radius: 8px;
+  overflow: hidden;
 }
-[data-subject="demo"] .thumb img {
-  width: 130px;
-  height: 96px;
+[data-subject="demo"] .thumbPic {
+  position: relative;
+  width: 100%;
+  height: 0;
+  padding-top: 75%;
+  overflow: hidden;
+  background: #e9eef4;
+  cursor: zoom-in;
+}
+[data-subject="demo"] .thumbPic img {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border: 1px solid #bdcbd5;
-  border-radius: 6px;
+  border: 0;
+}
+[data-subject="demo"] .thumbOrder {
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  z-index: 2;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: #2269d1;
+  color: #fff;
+  font-size: 11px;
+  line-height: 20px;
+  text-align: center;
+  font-weight: 700;
+}
+[data-subject="demo"] .thumbChip {
+  position: absolute;
+  top: 5px;
+  left: 28px;
+  right: 6px;
+  z-index: 1;
+  height: 18px;
+  box-sizing: border-box;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: rgba(0,0,0,.45);
+  color: #fff;
+  font-size: 11px;
+  line-height: 18px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+[data-subject="demo"] .thumbBar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 2;
+  height: 26px;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 4px;
+  background: linear-gradient(rgba(0,0,0,0),rgba(0,0,0,.55));
+}
+[data-subject="demo"] .thumbMove {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+[data-subject="demo"] .thumbMove button + button {
+  margin-left: 2px;
+}
+[data-subject="demo"] .thumbBar button {
+  height: 22px;
+  min-width: 22px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  line-height: 1;
+  font-size: 13px;
+  font-weight: 500;
+  border: 1px solid rgba(255,255,255,.85);
+  border-radius: 4px;
+  background: rgba(0,0,0,.35);
+  color: #fff;
+  box-shadow: none;
+  cursor: pointer;
+}
+[data-subject="demo"] .thumbBar button:disabled {
+  opacity: .35;
+  cursor: not-allowed;
+}
+[data-subject="demo"] .thumbBar button:hover:not(:disabled) {
+  transform: none;
+  filter: none;
+  box-shadow: none;
+}
+[data-subject="demo"] .thumbDel {
+  margin-left: auto;
+  border-color: rgba(255,140,140,.95);
+  background: rgba(60,0,0,.4);
+  color: #ff8f8f;
+}
+[data-subject="demo"] .thumbDel:hover:not(:disabled) {
+  border-color: #ffb3b3;
+  color: #ffc0c0;
+}
+@media(min-width:720px) {
+  [data-subject="demo"] .thumb {
+    flex: 0 0 calc(33.333% - 8px);
+  }
 }
 [data-subject="demo"] textarea {
   min-height: 280px;
@@ -609,10 +722,6 @@ body[data-subject="demo"]:after {
   border-color: #3b78da;
   background: linear-gradient(120deg,rgba(220,241,255,.95),rgba(236,230,255,.88));
   transform: translateY(-1px);
-}
-[data-subject="demo"] .thumb img {
-  border-radius: 10px;
-  box-shadow: 0 4px 12px rgba(45,73,112,.17);
 }
 [data-subject="demo"] textarea {
   border-radius: 13px;
@@ -1081,15 +1190,6 @@ body[data-subject="demo"]:after {
   [data-subject="demo"] .drop:before {
     font-size: 22px;
   }
-  [data-subject="demo"] .thumbs {
-    gap: 8px;
-  }
-  [data-subject="demo"] .thumb img {
-    width: 108px;
-    height: 82px;
-    width: 88px;
-    height: 66px;
-  }
   [data-subject="demo"] .searchRow {
     flex-wrap: wrap;
     gap: 8px;
@@ -1132,131 +1232,3 @@ body[data-subject="demo"]:after {
         <label class="cfDeep"><input type="checkbox" id="deepThinking"> 深度思考（开：慢一些、费 token，难内容更准；关：默认，快且省）</label><details class="subBox" id="autoGroupBox"><summary class="inlineCheck"><input id="autoGroup" type="checkbox" onclick="event.stopPropagation()">自动分层导入（按内容建子牌组）</summary><input id="groupRule" placeholder="分组规则，例如：按教材章 / 节；优先用卡片 group 或 section，其次按来源页段"><label>分组示例图（可选）</label><input id="groupExample" type="file" accept="image/*"><div id="groupExampleRow" class="groupExampleRow" hidden><img id="groupExampleThumb" alt="分组示例图"><span id="groupExampleInfo"></span><button id="groupExampleClear" class="secondary">移除</button></div><div class="muted">先选好上面的父牌组；只在这个位置创建缺少的子牌组（如「父组::第 1 节」），不会把几百张卡堆进同一个牌组。长文档分批沿用同一条规则。</div></details><label>本次额外生成规则（可选）</label><textarea id="extraRules" class="extraRules" placeholder="{{copy.extraRulesPlaceholder}}"></textarea><div class="muted">{{copy.extraRulesHint}}</div><details class="subBox" id="maintBox"><summary>数据维护（备份 / 恢复 / 诊断）</summary><div class="searchRow"><button id="backupAll" class="secondary" type="button">备份全部数据</button><button id="downloadDiagnose" class="secondary" type="button">下载诊断包</button></div><label>从备份恢复（会覆盖学科包与历史记录，恢复前会自动留一份旧数据）</label><input id="restoreFile" type="file" accept=".zip,application/zip"><div class="muted">备份包含学科包、历史记录与本机设置；两种口令、API Key 等密钥不进备份，恢复后重填即可。</div></details></div></div>{{#copy.formatHelp}}<details class="formulaHelp">{{copy.formatHelp}}</details>{{/copy.formatHelp}}<button id="checkAnki" class="secondary">检测 AnkiConnect</button><button id="changeToken" class="secondary">修改访问口令</button><details class="deckNew" id="qrBox"><summary>扫码连接（手机免输口令）</summary><div id="qrImage"></div><div id="qrLink" class="muted"></div><div id="qrRemote" class="muted" style="margin-top:6px"></div><div class="searchRow"><button id="copyQrLink" class="secondary">复制链接</button><button id="copyRemoteLink" class="secondary">复制远程链接</button><button id="refreshQr" class="secondary">刷新地址</button></div><div class="muted">链接里带访问口令，只在自己的设备上扫，不要发到截图、群聊或任何公开地方。</div></details><button id="clearConfig" class="danger">清除本机配置</button></div></details>
 <details class="box" open><summary>教材与资料</summary><div class="inside"><div id="drop" class="drop" tabindex="0"><span id="dropHint">点击这里后按 Ctrl+V 粘贴截图</span><br><span class="muted" id="dropSub">也可以拖拽图片到这里，或使用文件选择</span></div><input id="fileInput" type="file" accept="image/*,.pdf,.doc,.docx,.md,.markdown,.txt,.csv,.json,.html,.htm,.xml,.log" multiple hidden><input id="cameraInput" type="file" accept="image/*" capture="environment" hidden><div id="thumbs" class="thumbs"></div><div id="sourceFiles" aria-live="polite"></div><details id="documentQueue" class="box" hidden open><summary>文档分批任务</summary><div class="inside"><p id="queueInfo"></p><div class="queueControls"><label>起始页／段<input id="queueStart" type="number" min="1" value="1"></label><label>结束页／段<input id="queueEnd" type="number" min="1" value="2"></label></div><label><input id="queueVisual" type="checkbox" checked>保留页面图像（图表、遮挡卡需要）</label><p class="muted">只渲染当前批次。500 页 PDF 可逐批处理；每批都需要确认加载并手动点击生成。刷新后重新选同一文件可恢复已完成批次记录。</p><button id="queueLoad" type="button">确认加载本批</button><button id="queueMark" type="button" disabled>确认本批完成，准备下一批</button><button id="queueClose" type="button" class="secondary">关闭文档</button></div></details><div class="muted">支持图片、PDF、DOCX、MD、TXT 等。PDF 支持长文档分批，单文件 ≤512MB（仍受设备内存限制）；默认每批 2 页。旧 DOC 请另存为 DOCX/PDF。</div><label for="imgQuality">压缩档位（图片与 PDF 页面共用；决定上传给 AI 前被压到多大）</label><select id="imgQuality" aria-label="图片压缩档位"></select><button id="chooseFiles" class="secondary">选择文件</button><button id="takePhoto" class="secondary">拍照</button><button id="generate">{{copy.generateLabel}}</button></div></details>
 <details id="resultBox" class="box"><summary>{{copy.resultSummary}}</summary><div class="inside"><textarea id="json" placeholder="生成后的 JSON 会显示在这里，也可以手动粘贴 JSON"></textarea><button id="preview" class="secondary">{{copy.previewLabel}}</button><button id="import">导入 Anki</button><label id="groupPreviewRow" class="inlineCheck" hidden style="margin:8px 0 0"><input id="groupPreview" type="checkbox"> 按分组预览（显示每张卡属于哪个子牌组；需先勾「自动分层导入」）</label><button id="syncAnki" class="secondary">同步 AnkiWeb</button><label class="muted" style="display:flex;align-items:center;gap:6px;margin:8px 0 0"><input id="autoSync" type="checkbox" style="flex:0 0 auto;width:auto;min-width:0"> 导入成功后自动同步（手机上点一次导入就完事）</label><div class="searchRow"><button id="downloadApkg" class="secondary" title="导出成 Anki 安装包（含图片与音频）：手机上的 AnkiDroid / AnkiMobile 打开就直接导入，不需要电脑上的 Anki。点它时会让你确认包含哪些类型。">下载 .apkg</button></div><button id="retry" class="secondary" disabled>重试生成</button><div id="cards" class="cards"></div></div></details><div id="status" class="status">正在初始化……</div></main><div id="exportGate" hidden style="position:fixed;inset:0;z-index:1450;background:rgba(10,22,36,.55);display:flex;align-items:center;justify-content:center;padding:16px"><div style="background:#fff;color:#17263d;border-radius:14px;max-width:420px;width:100%;padding:16px 18px"><b id="exportGateTitle" style="font-size:16px">确认导入 Anki</b><div class="muted" style="margin:8px 0 4px;font-size:13px">勾选要包含的卡片类型；没勾的类型整类不参与。之后还可以在卡片列表里按张取消勾选。</div><div style="display:flex;flex-direction:column;gap:6px;margin:8px 0 12px"><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="basic" checked>普通卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="cloze" checked>填空卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="occlusion" checked>图像遮挡卡</label><label style="display:flex;align-items:center;gap:8px"><input type="checkbox" class="exportType" value="audio" checked>音频卡</label></div><div style="display:flex;gap:8px;flex-wrap:wrap"><button id="exportGateOk">确认导入</button><button id="exportGateCancel" class="secondary">取消</button></div></div></div><div id="toast" class="toast" role="status" aria-live="polite"></div><button id="historyOpen" title="历史记录（每次生成 / 导入一条）" aria-label="历史记录" style="position:fixed;right:14px;bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:1300;width:46px;height:46px;padding:0;border:none;border-radius:50%;background:{{subject.themeColor}};color:#fff;display:flex;align-items:center;justify-content:center;box-shadow:0 6px 18px rgba(0,0,0,.28);cursor:pointer"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.8-6.3"/><path d="M3 4.5v5h5"/><path d="M12 7.8V12l3.2 2"/></svg></button><div id="historyBox" hidden style="position:fixed;inset:0;z-index:1400;background:rgba(255,255,255,.985);overflow:auto;padding:16px 14px calc(28px + env(safe-area-inset-bottom,0px))"><div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px"><b style="font-size:16px">历史记录</b><span id="historyInfo" class="muted"></span><span style="flex:1"></span><button id="historyRefresh" class="secondary">刷新</button><button id="historyClose" class="secondary">关闭</button></div><div class="muted" id="historyFile"></div><div id="historyList"></div></div><div id="imagePreview" hidden style="position:fixed;inset:0;z-index:1500;background:rgba(10,22,36,.94);overflow:auto;padding:14px 12px calc(24px + env(safe-area-inset-bottom,0px))"><div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:0 0 8px;color:#fff"><b style="font-size:15px">压缩后预览</b><span id="imagePreviewInfo" style="font-size:12px;opacity:.88"></span><span style="flex:1"></span><button id="imagePreviewClose" class="secondary">关闭</button></div><div id="imagePreviewHint" style="color:#cfe0ee;font-size:12px;margin:0 0 8px">这就是即将上传给 AI 的那张图（按当前压缩档位处理过）。点图可切换「适应屏幕 / 100%」。</div><img id="imagePreviewImg" alt="压缩后的教材图片" style="display:block;margin:0 auto;max-width:100%;background:#fff;border-radius:8px"></div>{{subjectScript}}<script src="{{subject.base}}vendor/qrcode-generator-1.4.4.js"></script><script src="{{subject.base}}app.js?v={{subject.assetVersion}}"></script><script src="{{subject.base}}workflow.js?v=1"></script></body></html>
-<style>
-/* 缩略图：分三区：图+序号、压缩信息、操作条 */
-[data-subject="demo"] .thumbs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
-  gap: 12px 10px;
-  margin-top: 12px;
-}
-[data-subject="demo"] .thumb {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  min-width: 0;
-}
-[data-subject="demo"] .thumbPic {
-  position: relative;
-  width: 100%;
-  height: auto;
-  aspect-ratio: 130 / 96;
-}
-[data-subject="demo"] .thumbPic img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  border: 1px solid #bdcbd5;
-  border-radius: 6px;
-  cursor: pointer;
-}
-[data-subject="demo"] .thumbOrder {
-  position: absolute;
-  left: 3px;
-  top: 3px;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 10px;
-  background: #2269d1;
-  color: #fff;
-  font-size: 11px;
-  line-height: 20px;
-  text-align: center;
-  font-weight: 700;
-  z-index: 1;
-}
-[data-subject="demo"] .thumbChip {
-  font-size: 11px;
-  line-height: 1.35;
-  color: #65758e;
-}
-[data-subject="demo"] .thumbBar {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-}
-[data-subject="demo"] .thumbMove {
-  display: flex;
-  gap: 2px;
-  flex: 0 0 auto;
-}
-[data-subject="demo"] .thumbUp, [data-subject="demo"] .thumbDown {
-  width: 24px;
-  height: 22px;
-  min-width: 0;
-  min-height: 0;
-  padding: 0;
-  border-radius: 4px;
-  border: 1px solid #c5d1dc;
-  background: #f5f8fb;
-  color: #65758e;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 150ms ease;
-}
-[data-subject="demo"] .thumbUp:hover:not(:disabled), [data-subject="demo"] .thumbDown:hover:not(:disabled) {
-  border-color: #2269d1;
-  background: #eff5ff;
-  color: #2269d1;
-}
-[data-subject="demo"] .thumbUp:disabled, [data-subject="demo"] .thumbDown:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
-}
-[data-subject="demo"] .thumbDel {
-  flex: 0 0 auto;
-  margin-left: auto;
-  height: 22px;
-  min-width: 0;
-  min-height: 0;
-  padding: 0 8px;
-  line-height: 1;
-  border-radius: 4px;
-  border: 1px solid #d9a8a8;
-  background: #fff5f5;
-  color: #a33;
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: all 150ms ease;
-}
-[data-subject="demo"] .thumbDel:hover {
-  border-color: #c25554;
-  background: #ffe8e8;
-}
-/* 深色模式 */
-html[data-theme="dark"] [data-subject="demo"] .thumbPic img {
-  border-color: #374a63;
-}
-html[data-theme="dark"] [data-subject="demo"] .thumbMove button {
-  border-color: #34495e;
-  background: #1b2734;
-  color: #93a6bd;
-}
-html[data-theme="dark"] [data-subject="demo"] .thumbMove button:hover:not(:disabled) {
-  border-color: #5f9dff;
-  background: #0d1a26;
-  color: #5f9dff;
-}
-html[data-theme="dark"] [data-subject="demo"] .thumbDel {
-  border-color: #6b3a3a;
-  background: #2a1515;
-  color: #ff7b7b;
-}
-html[data-theme="dark"] [data-subject="demo"] .thumbDel:hover {
-  border-color: #8b4a4a;
-  background: #3a2020;
-}
-</style>

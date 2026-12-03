@@ -183,7 +183,11 @@ test('离线版 /api/apkg：遮挡卡的图片进媒体、字段 HTML 与服务�
   assert.equal(plain.model, 'Basic');
   assert.match(plain.fields[0], /<img src="cardflow-[0-9a-f]+\.png"/, '遮挡图要进媒体并写进正面');
   assert.match(plain.fields[0], /left:10%;top:20%;width:30%;height:40%/, '遮挡框坐标要按百分比写进去');
+  const imgSrc = /<img src="(cardflow-[0-9a-f]+\.png)"/.exec(plain.fields[0])[1];
+  assert.ok(plain.fields[1].includes('<img src="' + imgSrc + '"'), '背面放同一张图（原地揭开，不再出第二张图）');
+  assert.match(plain.fields[1], /这是哪一部分？/, '背面保留题干');
   assert.match(plain.fields[1], /<p>看核膜<\/p>/);
+  assert.ok(!plain.fields[1].includes('left:10%'), '背面不再有遮挡框');
   assert.equal(payload.media.length, 1);
   assert.equal(payload.media[0].filename.endsWith('.png'), true);
   assert.equal(payload.media[0].base64, 'AA');

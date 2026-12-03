@@ -157,7 +157,7 @@ final class ApkgWriter {
         basic.put("usn", -1);
         basic.put("sortf", 0);
         basic.put("did", JSONObject.NULL);
-        basic.put("tmpls", new JSONArray().put(template("正面 → 背面", "{{Front}}", "{{Front}}<hr id=answer>{{Back}}")));
+        basic.put("tmpls", new JSONArray().put(template("正面 → 背面", "{{Front}}", "<style>.cf-front{display:none!important}</style>{{FrontSide}}<hr id=answer>{{Back}}")));
         basic.put("flds", new JSONArray().put(field("Front")).put(field("Back")));
         basic.put("css", css);
         basic.put("latexPre", LATEX_PRE);

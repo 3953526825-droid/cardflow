@@ -45,7 +45,13 @@ test('apkg：包含 col / notes / cards，版本与牌组结构正确', () => {
     const models = JSON.parse(col.models);
     const names = Object.values(models).map(model => model.name).sort();
     assert.deepEqual(names, ['CardFlow Basic', 'CardFlow Cloze'], '用独立模型名，不覆盖用户已有模板');
-    assert.equal(models[Object.keys(models).find(id => models[id].type === 1)].req.length, 0, 'cloze 模型的 req 必须为空');
+    const clozeModel = models[Object.keys(models).find(id => models[id].type === 1)];
+    assert.equal(clozeModel.req.length, 0, 'cloze 模型的 req 必须为空');
+    assert.equal(clozeModel.tmpls[0].qfmt, '{{cloze:Text}}', 'cloze 模板保持原样');
+    const basicModel = Object.values(models).find(model => model.name === 'CardFlow Basic');
+    assert.equal(basicModel.tmpls[0].qfmt, '{{Front}}');
+    assert.match(basicModel.tmpls[0].afmt, /\{\{FrontSide\}\}/, '背面要带 {{FrontSide}} 才能把正面那份藏掉');
+    assert.match(basicModel.tmpls[0].afmt, /\.cf-front/, '模板里的 .cf-front 规则是字段样式被过滤时的兜底');
 
     const decks = Object.values(JSON.parse(col.decks)).map(deck => deck.name).sort();
     assert.deepEqual(decks, ['化学::第 1 节', '生物::细胞膜'], '每个导出牌组都要有对应记录');

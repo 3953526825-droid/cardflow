@@ -8,9 +8,10 @@ function escapeHtml(text) {
 }
 
 /** 一张遮挡卡 / 音频卡 → { front, back } 两段 HTML。
- *  遮挡卡背面（真机反馈：正反面都出现文字答案，全局规则也管不住）：只放图 + 可显示/隐藏的遮挡，
- *  不放 back 文字、不放来源；遮挡默认隐藏（翻面即看到答案），按钮把框盖回去可以再自测一次。
- *  预览（public/app.js）与此同一口径。 */
+ *  遮挡卡与 Image Occlusion 插件同一口径：正面是「题干 + 带多个遮挡框的图」，背面是「同一题干 + 同一张图」，
+ *  用 Back 字段里的 <style> 把正面那份（.cf-front）和分隔线藏掉，翻面原地同时揭开、不再出现第二张图。
+ *  无论用户模板的 afmt 是 {{Back}}、{{Front}}<hr>{{Back}} 还是 {{FrontSide}}<hr>{{Back}}，都只会看到一张图。
+ *  遮挡卡不放按钮、不放文字答案、不放来源；任何模板下 Back 自带完整内容。预览（public/app.js）与此同一口径。 */
 function mediaNote(card, filename) {
   let front = escapeHtml(card.front || '请回忆图中遮挡部分');
   let back = '';
@@ -18,12 +19,13 @@ function mediaNote(card, filename) {
     back = escapeHtml(card.back || '');
     front += '[sound:' + filename + ']';
   } else {
+    const prompt = escapeHtml(card.front || '请回忆图中遮挡部分');
     const img = '<img src="' + filename + '" style="display:block;max-width:100%;width:100%">';
-    const masks = card.masks.map(m=>'<span style="position:absolute;background:#3782c8;border:2px solid white;left:'+m.x*100+'%;top:'+m.y*100+'%;width:'+m.w*100+'%;height:'+m.h*100+'%"></span>').join('');
-    front += '<div style="position:relative;display:inline-block;max-width:100%">'+img+masks+'</div>';
-    back += '<div style="position:relative;display:inline-block;max-width:100%">'+img
-      + '<div style="position:absolute;inset:0;display:none">'+masks+'</div></div>'
-      + '<button style="margin-top:6px" onclick="var l=this.previousElementSibling.querySelector(\'div\');if(l)l.style.display=l.style.display===\'none\'?\'block\':\'none\';">显示／隐藏遮挡</button>';
+    const frameOpen = '<div style="position:relative;display:inline-block;max-width:100%">';
+    const masks = card.masks.map(m=>'<span class="cf-mask" style="position:absolute;background:#3782c8;border:2px solid white;left:'+m.x*100+'%;top:'+m.y*100+'%;width:'+m.w*100+'%;height:'+m.h*100+'%"></span>').join('');
+    front = '<div class="cf-front">' + prompt + frameOpen + img + masks + '</div></div>';
+    back = '<style>.cf-front{display:none!important}hr#answer{display:none!important}</style>'
+      + '<div class="cf-back">' + prompt + frameOpen + img + '</div></div>';
   }
   if (card.note) back += '<p>' + escapeHtml(card.note) + '</p>';
   if (card.type !== 'occlusion' && (card.source || card.sourceCandidates)) back += '<small>来源：' + escapeHtml(JSON.stringify(card.source || card.sourceCandidates)) + '</small>';

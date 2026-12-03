@@ -126,7 +126,7 @@ function modelDefinitions(nowSec) {
     tmpls: [{
       name: '正面 → 背面', ord: 0,
       qfmt: '{{Front}}',
-      afmt: '{{Back}}',
+      afmt: '<style>.cf-front{display:none!important}</style>{{FrontSide}}<hr id=answer>{{Back}}',
       bqfmt: '', bafmt: '', did: null, bfont: '', bsize: 0
     }],
     flds: [

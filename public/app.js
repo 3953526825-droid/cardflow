@@ -255,7 +255,7 @@ function redrawImages() {
     order.textContent = String(index + 1);
     order.title = `第 ${index + 1} 张（发给 AI 的顺序）`;
     pic.append(img, order);
-    // 压缩信息：放在图下面，不再盖在图上
+    // 压缩信息：叠在图片顶部，整张卡只占图片高度
     const chip = document.createElement('div');
     chip.className = 'thumbChip';
     chip.textContent = thumbChipText(image);
@@ -292,7 +292,8 @@ function redrawImages() {
     remove.textContent = '删除';
     remove.onclick = () => { URL.revokeObjectURL(image.url); state.images.splice(index, 1); redrawImages(); updateImageSummary(); };
     bar.append(remove);
-    item.append(pic, chip, bar);
+    pic.append(chip, bar);
+    item.append(pic);
     area.append(item);
   });
 }

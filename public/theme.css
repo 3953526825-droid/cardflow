@@ -53,7 +53,6 @@ html[data-theme="dark"] .panel,
 html[data-theme="dark"] .tokenCard,
 html[data-theme="dark"] .card,
 html[data-theme="dark"] details,
-html[data-theme="dark"] .thumb,
 html[data-theme="dark"] .cfItem,
 html[data-theme="dark"] #resultBox,
 html[data-theme="dark"] #deckTree,
@@ -61,6 +60,12 @@ html[data-theme="dark"] .pickItem {
   background: #16202d !important;
   border-color: #263447 !important;
   color: var(--ink) !important;
+}
+
+/* 缩略图只改卡片底色/边框，不碰 .thumbPic/img 的尺寸（4:3 由 padding-top 撑出） */
+html[data-theme="dark"] .thumb {
+  background: #16202d !important;
+  border-color: #263447 !important;
 }
 
 /* 面板的白边高光在深色下会变成一圈亮框 */
